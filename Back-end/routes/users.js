@@ -265,33 +265,49 @@ router.get(
 
 router.patch("/profile", auth, validate(updateProfileSchema), updateProfile);
 // multer's errors (file too large, wrong type) are thrown inside its own
+// const handleAvatarUpload = (req, res, next) => {
+//   upload.single("photo")(req, res, (err) => {
+//     if (err instanceof multer.MulterError) {
+//       if (err.code === "LIMIT_FILE_SIZE") {
+//         return sendError(res, {
+//           statusCode: 400,
+//           message: "Image must be smaller than 5MB",
+//         });
+//       }
+
+      
+
+//       return sendError(res, {
+//         statusCode: 400,
+//         message: err.message,
+//       });
+//     }
+
+//     if (err) {
+//       return sendError(res, {
+//         statusCode: 400,
+//         message: err.message,
+//       });
+//     }
+
+//     next();
+//   });
+// };
+
 const handleAvatarUpload = (req, res, next) => {
   upload.single("photo")(req, res, (err) => {
-    if (err instanceof multer.MulterError) {
-      if (err.code === "LIMIT_FILE_SIZE") {
-        return sendError(res, {
-          statusCode: 400,
-          message: "Image must be smaller than 5MB",
-        });
-      }
-
-      return sendError(res, {
-        statusCode: 400,
-        message: err.message,
-      });
-    }
-
     if (err) {
-      return sendError(res, {
-        statusCode: 400,
-        message: err.message,
-      });
+      console.error("Multer error:", err);
+      return next(err);
     }
+
+    console.log("Request Content-Type:", req.headers["content-type"]);
+    console.log("Multer req.file:", req.file);
+    console.log("Multer req.body:", req.body);
 
     next();
   });
 };
-
 router.patch("/avatar", auth, handleAvatarUpload, uploadAvatar);
 router.delete("/account", auth, deleteAccount);
 

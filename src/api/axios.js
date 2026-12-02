@@ -3,9 +3,6 @@ import { API_ORIGIN } from "../config";
 
 const api = axios.create({
   baseURL: `${API_ORIGIN}/api/v1`,
-  headers: {
-    "Content-Type": "application/json",
-  },
   withCredentials: true,
 });
 

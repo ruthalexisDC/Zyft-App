@@ -1065,11 +1065,11 @@ export default function EditProfile() {
       try {
         const formDataUpload = new FormData();
         formDataUpload.append("photo", file);
-        const { data } = await uploadProfilePhoto(formDataUpload);
+        const { data: body } = await uploadProfilePhoto(formDataUpload);
+        const { avatar, photo } = body.data;
 
-        setPreviewImage(data.avatar);
-        // Pass a plain object — updateUser merges it with prev internally.
-        updateUser({ avatar: data.avatar, photo: data.photo });
+        setPreviewImage(avatar);
+        updateUser({ avatar, photo });
         showToast(t("toast.photoSuccess"));
       } catch (err) {
         console.error("Failed to upload photo:", err);

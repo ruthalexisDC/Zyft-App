@@ -6,32 +6,71 @@ const ImageUpload = ({ onUploadSuccess }) => {
   const [imageUrl, setImageUrl] = useState("");
 
   const handleFileChange = (e) => {
-    setFile(e.target.files[0]);
+    const selectedFile = e.target.files[0];
+
+    console.log("File name:", selectedFile?.name);
+    console.log("File type:", selectedFile?.type);
+    console.log("File size:", selectedFile?.size);
+    console.log("Is File object:", selectedFile instanceof File);
+
+    setFile(selectedFile || null);
   };
 
   const handleUpload = async () => {
-    if (!file) return;
+    if (!file) {
+      console.error("Please select an image first.");
+      return;
+    }
 
     setUploading(true);
 
     const formData = new FormData();
-    formData.append("file", file);
-    formData.append("upload_preset", "your_unsigned_preset"); // from Cloudinary dashboard
+    formData.append("photo", file);
 
+    console.log("File state:", file);
+    console.log("FormData photo:", formData.get("photo"));
     try {
+      const token = localStorage.getItem("token");
+
+      if (!token) {
+        throw new Error("Please log in again.");
+      }
+
       const response = await fetch(
-        "https://api.cloudinary.com/v1_1/dchye2j8e/image/upload", // replace with your cloud name
+        `${import.meta.env.VITE_API_URL}/users/avatar`,
         {
-          method: "POST",
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
           body: formData,
         },
       );
 
       const data = await response.json();
-      setImageUrl(data.secure_url);
-      onUploadSuccess?.(data.secure_url); // pass URL to parent component
+
+      console.log("IMAGE UPLOAD COMPONENT REQUEST");
+      console.log("URL:", `${import.meta.env.VITE_API_URL}/users/avatar`);
+      console.log("Body is FormData:", formData instanceof FormData);
+      console.log("Photo is File:", formData.get("photo") instanceof File);
+
+      if (!response.ok) {
+        throw new Error(data.message || "Avatar upload failed");
+      }
+
+      const avatarUrl = data.data.avatar;
+
+      if (!avatarUrl) {
+        throw new Error("Avatar URL was not returned.");
+      }
+
+      setImageUrl(avatarUrl);
+
+      onUploadSuccess?.(avatarUrl);
+
+      console.log("Avatar uploaded successfully.");
     } catch (error) {
-      console.error("Upload failed:", error);
+      console.error("Avatar upload failed:", error);
     } finally {
       setUploading(false);
     }
@@ -47,6 +86,7 @@ const ImageUpload = ({ onUploadSuccess }) => {
       />
 
       <button
+        type="button"
         onClick={handleUpload}
         disabled={!file || uploading}
         className="px-4 py-2 bg-blue-600 text-white rounded-lg disabled:opacity-50"

@@ -4,6 +4,7 @@ import Post from "../models/Post.js";
 import User from "../models/User.js";
 import Comment from "../models/Comments.js";
 import Report from "../models/Report.js";
+import Notification from "../models/Notification.js";
 import { normalizeWorkout } from "../utils/workoutUtils.js";
 import { buildCommentTree } from "../utils/commentUtils.js";
 import { createNotificationService } from "./notificationService.js";
@@ -171,12 +172,15 @@ const snapshotReportsForPosts = async ({
         return null;
       }
 
-      const author = authorMap.get(idString(reportedPost.user));
-      const postSnapshot = buildPostReportSnapshot({
-        post: reportedPost,
-        author,
-        deletedAt,
-      });
+   const author = authorMap.get(
+  idString(reportedPost.user)
+);
+
+const postSnapshot = buildPostReportSnapshot({
+  post: reportedPost,
+  author,
+  deletedAt,
+});
 
       return {
         updateOne: {
@@ -295,6 +299,57 @@ const populatePostQuery = (query) =>
         select: "name handle avatar",
       },
     });
+
+    // Delete notifications associated with posts and comments
+// that are being permanently deleted.
+const deleteNotificationsForPosts = async ({
+  postIds = [],
+  session,
+}) => {
+  if (!postIds.length) {
+    return {
+      deletedCount: 0,
+    };
+  }
+
+  // Find every comment belonging to the posts being deleted.
+  const comments = await Comment.find({
+    post: { $in: postIds },
+  })
+    .select("_id")
+    .session(session)
+    .lean();
+
+  const commentIds = comments.map(
+    (comment) => comment._id
+  );
+
+  const conditions = [
+    {
+      workout: { $in: postIds },
+    },
+  ];
+
+  if (commentIds.length) {
+    conditions.push({
+      commentId: { $in: commentIds },
+    });
+  }
+
+  const result = await Notification.deleteMany(
+    {
+      type: {
+        $in: ["respect", "comment", "mention"],
+      },
+      $or: conditions,
+    },
+    { session }
+  );
+
+  return {
+    deletedCount: result.deletedCount,
+  };
+};
 
 // ============================================================
 // PAGINATE VISIBLE POSTS
@@ -943,6 +998,10 @@ export const deletePostService = async ({
         );
       }
 
+      await deleteNotificationsForPosts({
+  postIds: postIdsToDelete,
+  session,
+});
       await Comment.deleteMany({
         post: { $in: postIdsToDelete },
       }).session(session);
@@ -1287,6 +1346,7 @@ export const getCommentsService = async ({
  // DELETE COMMENT
  // ============================================================
 
+
 export const deleteCommentService = async ({
   postId,
   commentId,
@@ -1298,7 +1358,9 @@ export const deleteCommentService = async ({
   });
 
   if (!comment) {
-    throw new NotFoundError("Comment not found on this post");
+    throw new NotFoundError(
+      "Comment not found on this post"
+    );
   }
 
   if (idString(comment.user) !== idString(userId)) {
@@ -1307,14 +1369,44 @@ export const deleteCommentService = async ({
     );
   }
 
-  // Delete replies before deleting the parent.
-  await Comment.deleteMany({
+  // Find replies before deleting the parent comment.
+  const replies = await Comment.find({
     parentComment: commentId,
     post: postId,
+  })
+    .select("_id")
+    .lean();
+
+  // Include the parent and all its replies.
+  const commentIdsToDelete = [
+    comment._id,
+    ...replies.map((reply) => reply._id),
+  ];
+
+  console.log(
+  "[Comment Cleanup] Comment IDs:",
+  commentIdsToDelete.map((id) => id.toString())
+);
+
+console.log(
+  "[Comment Cleanup] Comment IDs count:",
+  commentIdsToDelete.length
+);
+
+const cleanupResult =
+  await deleteNotificationsForComments({
+    commentIds: commentIdsToDelete,
   });
 
-  await Comment.findOneAndDelete({
-    _id: commentId,
+console.log(
+  "[Comment Notification Cleanup]",
+  cleanupResult
+);
+
+
+  // Delete the parent and its replies.
+  await Comment.deleteMany({
+    _id: { $in: commentIdsToDelete },
     post: postId,
   });
 
@@ -1508,6 +1600,10 @@ export const repostService = async ({
           posts: existingReposts,
           session,
         });
+        await deleteNotificationsForPosts({
+  postIds: repostIds,
+  session,
+});
 
         await Comment.deleteMany({
           post: { $in: repostIds },
@@ -1675,6 +1771,33 @@ export const repostService = async ({
   }
 };
 
+const deleteNotificationsForComments = async ({
+  commentIds = [],
+  session,
+}) => {
+  if (!commentIds.length) {
+    return {
+      deletedCount: 0,
+    };
+  }
+
+  const result = await Notification.deleteMany(
+    {
+      type: {
+        $in: ["comment", "mention"],
+      },
+      commentId: {
+        $in: commentIds,
+      },
+    },
+    session ? { session } : {}
+  );
+
+  return {
+    deletedCount: result.deletedCount,
+  };
+};
+
 // ============================================================
 // SAVE POST
 // ============================================================
@@ -1809,7 +1932,9 @@ export const unhidePostService = async ({
 // REPORT POST
 // ============================================================
 
-
+// ============================================================
+// REPORT POST
+// ============================================================
 
 export const reportPostService = async ({
   postId,
@@ -1823,7 +1948,18 @@ export const reportPostService = async ({
     throw new NotFoundError("Post not found");
   }
 
-  if (typeof canViewPostWithOriginal !== "function") {
+  // Users cannot report their own posts.
+  if (
+    idString(post.user) === idString(userId)
+  ) {
+    throw new ForbiddenError(
+      "You cannot report your own post"
+    );
+  }
+
+  if (
+    typeof canViewPostWithOriginal !== "function"
+  ) {
     throw new Error(
       "canViewPostWithOriginal must be provided"
     );
@@ -1842,7 +1978,7 @@ export const reportPostService = async ({
 
   // Prevent the same user from reporting the same post twice.
   const existingReport = await Report.findOne({
-    post: postId,
+    post: post._id,
     reporter: userId,
   });
 
@@ -1853,35 +1989,35 @@ export const reportPostService = async ({
   }
 
   try {
-    // Fetch the original author's information for the snapshot.
+    // Fetch the original post author's information.
     const author = await User.findById(post.user)
       .select("name handle")
       .lean();
 
-    // Set snapshot expiration to 180 days after report creation.
-    const snapshotExpiresAt = new Date();
-    snapshotExpiresAt.setDate(
-      snapshotExpiresAt.getDate() + 180
+    // Snapshot expires 180 days after report creation.
+    const snapshotExpiresAt = new Date(
+      Date.now() +
+        REPORT_SNAPSHOT_RETENTION_DAYS *
+          24 *
+          60 *
+          60 *
+          1000
     );
 
+    // Use the shared allowlist helper.
+    const postSnapshot = buildPostReportSnapshot({
+      post,
+      author,
+      deletedAt: null,
+    });
+
     const report = await Report.create({
-      post: postId,
+      post: post._id,
       originalPostId: post._id,
       reporter: userId,
       reason: reason.trim(),
       status: "pending",
-
-      postSnapshot: {
-        authorId: post.user,
-        authorName: author?.name ?? "",
-        authorHandle: author?.handle ?? "",
-        content: post.content ?? "",
-        tags: post.tags ?? [],
-        visibility: post.visibility ?? null,
-        workout: post.workout ?? undefined,
-        deletedAt: null,
-      },
-
+      postSnapshot,
       snapshotExpiresAt,
     });
 

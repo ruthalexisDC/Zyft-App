@@ -23,42 +23,63 @@ const generateHandle = async (name) => {
 
 export function initPassport() {
   // ========== GOOGLE STRATEGY ==========
-  passport.use('google', new GoogleStrategy({
-    clientID: process.env.GOOGLE_CLIENT_ID,
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    callbackURL: "http://localhost:5000/api/v1/auth/google/callback",
-  }, async (accessToken, refreshToken, profile, done) => {
-    try {
-      const { id: googleId, displayName: name, emails, photos } = profile;
-      const email = emails?.[0]?.value;
-      const picture = photos?.[0]?.value;
+ passport.use(
+  'google',
+  new GoogleStrategy(
+    {
+      clientID: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      callbackURL: "http://localhost:5000/api/v1/auth/google/callback",
+      prompt: "select_account",
+    },
+    async (accessToken, refreshToken, profile, done) => {
+      console.log("Google OAuth account:", {
+        googleId: profile.id,
+        email: profile.emails?.[0]?.value,
+      });
 
-      let user = await User.findOne({ googleId });
-      if (!user) {
-        user = await User.findOne({ email });
-        if (user) {
-          user.googleId = googleId;
-          await user.save();
-        } else {
-          const handle = await generateHandle(name);
-          user = await User.create({
-            name,
-            email,
-            handle,
-            googleId,
-            avatar: picture,
-            authProvider: 'google',
-            isVerified: true,
-            onboardingComplete: false,
-          });
+      try {
+        const {
+          id: googleId,
+          displayName: name,
+          emails,
+          photos,
+        } = profile;
+
+        const email = emails?.[0]?.value;
+        const picture = photos?.[0]?.value;
+
+        let user = await User.findOne({ googleId });
+
+        if (!user) {
+          user = await User.findOne({ email });
+
+          if (user) {
+            user.googleId = googleId;
+            await user.save();
+          } else {
+            const handle = await generateHandle(name);
+
+            user = await User.create({
+              name,
+              email,
+              handle,
+              googleId,
+              avatar: picture,
+              authProvider: "google",
+              isVerified: true,
+              onboardingComplete: false,
+            });
+          }
         }
-      }
-      done(null, user);
-    } catch (err) {
-      done(err, null);
-    }
-  }));
 
+        return done(null, user);
+      } catch (err) {
+        return done(err, null);
+      }
+    }
+  )
+);
   // ========== FACEBOOK STRATEGY ==========
  // Facebook Strategy
 passport.use('facebook', new FacebookStrategy({

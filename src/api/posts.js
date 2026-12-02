@@ -36,8 +36,8 @@ export const createPost = (data) => api.post('/posts', data);
 export const updatePost = (id, data) => api.patch(`/posts/${id}`, data);
 export const deletePost = (id) => api.delete(`/posts/${id}`);
 
-export const respectPost = (postId, respected) =>
-  api.post(`/posts/${postId}/respect`, { respected });
+export const respectPost = (postId) =>
+  api.post(`/posts/${postId}/respect`, {});
 
 export const toggleRepost = (postId) =>
   api.post(`/posts/${postId}/repost`);
@@ -57,7 +57,7 @@ export const reactToComment = (postId, commentId, emoji) =>
 export const getUserProfile = (userId) => api.get(`/users/id/${userId}`);
 export const updateProfile = (data) => api.patch('/users/profile', data);
 export const uploadProfilePhoto = (formData) =>
-  api.patch('/users/avatar', formData);
+  api.patch("/users/avatar", formData);
 export const deleteAccount = () => api.delete('/users/account');
 export const getUserPosts = (userId, params = {}) => {
   const query = new URLSearchParams(params).toString();
