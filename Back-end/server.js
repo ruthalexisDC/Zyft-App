@@ -33,7 +33,7 @@ import notificationsRoutes from './routes/notificationsRoutes.js';
 
 // Models / socket handlers (for presence)
 import User from './models/User.js';
-import { resetPresenceOnBoot, registerPresenceHandlers, getOnlineUserIds } from './socket/presence.js';
+import { resetPresenceOnBoot, registerPresenceHandlers } from './socket/presence.js';
 
 
 let reportCleanupTask = null;
@@ -175,21 +175,53 @@ const io = new SocketIOServer(server, {
 // Socket auth middleware — reuses the exact same JWT verification as the
 // REST `auth` middleware (middleware/auth.js), so there's one source of
 // truth for "is this token valid", not two diverging implementations.
+
 io.use(async (socket, next) => {
   try {
     const token = socket.handshake.auth?.token;
-    if (!token) return next(new Error('No token provided'));
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id || decoded.userId).select('_id');
-    if (!user) return next(new Error('User not found'));
+    if (!token || typeof token !== "string") {
+      return next(new Error("No token provided"));
+    }
+
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET,
+      {
+        algorithms: ["HS256"],
+      }
+    );
+
+    if (
+      !decoded?.userId ||
+      !mongoose.isValidObjectId(decoded.userId)
+    ) {
+      return next(new Error("Invalid token"));
+    }
+
+    const user = await User.findById(decoded.userId)
+      .select("_id");
+
+    if (!user) {
+      return next(new Error("User not found"));
+    }
 
     socket.userId = user._id.toString();
-    next();
+
+    return next();
   } catch (err) {
-    next(new Error('Invalid token'));
+    if (
+      err.name === "JsonWebTokenError" ||
+      err.name === "TokenExpiredError" ||
+      err.name === "NotBeforeError"
+    ) {
+      return next(new Error("Invalid or expired token"));
+    }
+
+    return next(new Error("Socket authentication failed"));
   }
 });
+
 
 // Only call this ONCE — this is the single source of presence wiring.
 const presenceLifecycle = registerPresenceHandlers(io);

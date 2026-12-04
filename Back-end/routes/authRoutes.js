@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from "mongoose";
 import passport from 'passport';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -21,6 +22,11 @@ import {
   generateRefreshToken,
 } from "../utils/generateToken.js";
 import { sendSuccess, sendError } from "../utils/apiResponse.js";
+import {
+  setRefreshTokenCookie as sendRefreshTokenCookie,
+  clearRefreshTokenCookie,
+  getRefreshTokenFromCookie,
+} from "../utils/cookies.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import auth from '../middleware/authMiddleware.js';
 
@@ -28,18 +34,10 @@ const router = express.Router();
 
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 
-const REFRESH_COOKIE_NAME = "refreshToken";
 
 const hashToken = (token) =>
   crypto.createHash("sha256").update(token).digest("hex");
 
-const refreshCookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-  maxAge: 30 * 24 * 60 * 60 * 1000,
-  path: "/api/v1/auth",
-};
 
 // Generates a NEW refresh token, hashes+stores it on the user (replacing
 // any previous one — old refresh tokens die the moment a new pair is
@@ -47,21 +45,17 @@ const refreshCookieOptions = {
 // so the caller can put it in the JSON response body.
 const setRefreshTokenCookie = async (res, user) => {
   const refreshToken = generateRefreshToken(user._id);
+
   user.refreshToken = hashToken(refreshToken);
+
   await user.save({ validateBeforeSave: false });
-  res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions);
+
+  sendRefreshTokenCookie(res, refreshToken);
 };
 
 // clearCookie must be called with matching options (minus maxAge) or the
 // browser won't recognize it as the same cookie — path in particular is
 // easy to get wrong and silently fail to clear anything.
-const clearRefreshTokenCookie = (res) => {
-  const { maxAge, ...clearOptions } = refreshCookieOptions;
-  res.clearCookie(REFRESH_COOKIE_NAME, clearOptions);
-};
-
-const getRefreshTokenFromCookie = (req) => req.cookies?.[REFRESH_COOKIE_NAME];
-
 // ── Reusable rate limit error handler ─────────────────────
 const rateLimitHandler = (message) => {
   return (req, res) => {
@@ -847,12 +841,12 @@ router.post(
 );
 
 // ========== REFRESH ACCESS TOKEN ==========
+
 router.post(
   "/refresh",
   asyncHandler(async (req, res) => {
     const refreshToken = getRefreshTokenFromCookie(req);
 
-    // Refresh token is required
     if (!refreshToken) {
       return sendError(res, {
         statusCode: 401,
@@ -866,55 +860,63 @@ router.post(
     try {
       decoded = jwt.verify(
         refreshToken,
-        process.env.REFRESH_TOKEN_SECRET
+        process.env.REFRESH_TOKEN_SECRET,
+        {
+          algorithms: ["HS256"],
+        }
       );
     } catch (error) {
+      clearRefreshTokenCookie(res);
+
       return sendError(res, {
         statusCode: 401,
         message: "Invalid or expired refresh token",
       });
     }
 
-    // Find user and include the stored refresh token hash
-    const user = await User.findById(decoded.userId).select(
-      "+refreshToken"
-    );
+    // Validate user ID
+    if (
+      !decoded?.userId ||
+      !mongoose.isValidObjectId(decoded.userId)
+    ) {
+      clearRefreshTokenCookie(res);
 
-    if (!user || !user.refreshToken) {
       return sendError(res, {
         statusCode: 401,
         message: "Invalid refresh token",
       });
     }
 
-    // Compare the supplied refresh token with
-    // the hashed token stored in the database
-    const hashedToken = hashToken(refreshToken);
+    // Find user and retrieve stored refresh-token hash
+    const user = await User.findById(decoded.userId).select(
+      "+refreshToken"
+    );
 
-    if (hashedToken !== user.refreshToken) {
-      // Token mismatch means the session is no longer valid.
-      // Invalidate the stored refresh token as a precaution.
-      user.refreshToken = undefined;
-
-      await user.save({
-        validateBeforeSave: false,
-      });
-
+    if (!user || !user.refreshToken) {
       clearRefreshTokenCookie(res);
 
       return sendError(res, {
         statusCode: 401,
-        message: "Session invalidated, please log in again",
+        message: "Invalid refresh token",
       });
     }
 
-    // Generate a new short-lived access token
+    // Compare supplied token with stored hash
+    const hashedToken = hashToken(refreshToken);
+
+    if (hashedToken !== user.refreshToken) {
+      clearRefreshTokenCookie(res);
+
+      return sendError(res, {
+        statusCode: 401,
+        message: "Invalid or expired refresh token",
+      });
+    }
+
+    // Generate new access token
     const accessToken = generateAccessToken(user._id);
 
-    // Rotate the refresh token:
-    // - generate a new refresh token
-    // - hash/store it
-    // - send the new raw token as the HTTP-only cookie
+    // Rotate refresh token
     await setRefreshTokenCookie(res, user);
 
     return sendSuccess(res, {
@@ -927,47 +929,93 @@ router.post(
   })
 );
 
+
 // ========== LOGOUT ==========
+
 router.post("/logout", async (req, res) => {
   try {
-    // Access tokens only live 15 minutes, so by the time someone clicks
-    // "log out" the Bearer token is often already expired — and revoking
-    // based on it silently did nothing, leaving the 30-day refresh token
-    // valid server-side. The refresh cookie (path-scoped to /api/v1/auth, so
-    // it IS sent here) is the reliable identifier; revoke only if it still
-    // matches what we have stored, so a stale cookie can't kill a newer session.
     const refreshToken = getRefreshTokenFromCookie(req);
     let revoked = false;
 
-    if (refreshToken) {
+    // Prefer the refresh token because access tokens may have expired.
+    if (refreshToken && typeof refreshToken === "string") {
       try {
-        const decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET);
-        const result = await User.updateOne(
-          { _id: decoded.userId, refreshToken: hashToken(refreshToken) },
-          { $unset: { refreshToken: 1 } }
+        const decoded = jwt.verify(
+          refreshToken,
+          process.env.REFRESH_TOKEN_SECRET,
+          {
+            algorithms: ["HS256"],
+          }
         );
-        revoked = result.modifiedCount > 0;
+
+        if (
+          decoded?.userId &&
+          mongoose.isValidObjectId(decoded.userId)
+        ) {
+          const result = await User.updateOne(
+            {
+              _id: decoded.userId,
+              refreshToken: hashToken(refreshToken),
+            },
+            {
+              $unset: { refreshToken: 1 },
+            }
+          );
+
+          revoked = result.modifiedCount > 0;
+        }
       } catch {
-        // Expired/invalid refresh token — nothing valid left to revoke.
+        // Invalid or expired refresh token.
       }
     }
 
-    // Fallback for clients that have a valid access token but no cookie.
+    // Fallback for clients with a valid access token but no usable cookie.
     const authHeader = req.headers.authorization;
-    if (!revoked && authHeader?.startsWith("Bearer ")) {
-      try {
-        const decoded = jwt.verify(authHeader.split(" ")[1], process.env.JWT_SECRET);
-        await User.findByIdAndUpdate(decoded.userId, { $unset: { refreshToken: 1 } });
-      } catch {
-        // Expired/invalid access token — fine, we still clear the cookie below.
+
+   if (!refreshToken && authHeader?.startsWith("Bearer ")) {
+      const parts = authHeader.split(" ");
+      const accessToken = parts[1];
+
+      if (
+        parts.length === 2 &&
+        accessToken?.trim()
+      ) {
+        try {
+          const decoded = jwt.verify(
+            accessToken.trim(),
+            process.env.JWT_SECRET,
+            {
+              algorithms: ["HS256"],
+            }
+          );
+
+          if (
+            decoded?.userId &&
+            mongoose.isValidObjectId(decoded.userId)
+          ) {
+            await User.findByIdAndUpdate(
+              decoded.userId,
+              {
+                $unset: { refreshToken: 1 },
+              }
+            );
+          }
+        } catch {
+          // Invalid or expired access token.
+        }
       }
     }
   } catch (err) {
     console.error("Logout cleanup failed:", err);
   }
-  // Always clear the cookie: the client is ending its session either way.
-  clearRefreshTokenCookie(res); // local version, defined near the top of this file
-  return sendSuccess(res, { statusCode: 200, message: "Logged out" });
+
+  // Always clear the refresh-token cookie.
+  clearRefreshTokenCookie(res);
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: "Logged out",
+  });
 });
 
 export default router;

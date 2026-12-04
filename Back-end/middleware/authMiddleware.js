@@ -1,6 +1,6 @@
-// middleware/authMiddleware.js
 
 import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
 import User from "../models/User.js";
 import { sendError } from "../utils/apiResponse.js";
 
@@ -16,16 +16,35 @@ const auth = async (req, res, next) => {
       });
     }
 
-    const token = authHeader.split(" ")[1];
+    // Extract exactly one Bearer token
+    const parts = authHeader.split(" ");
 
-    // Verify access token
+    if (
+      parts.length !== 2 ||
+      !parts[1]?.trim()
+    ) {
+      return sendError(res, {
+        statusCode: 401,
+        message: "Invalid authentication token",
+      });
+    }
+
+    const token = parts[1].trim();
+
+    // Verify access token using the expected algorithm
     const decoded = jwt.verify(
       token,
-      process.env.JWT_SECRET
+      process.env.JWT_SECRET,
+      {
+        algorithms: ["HS256"],
+      }
     );
 
     // Validate token payload
-    if (!decoded.userId) {
+    if (
+      !decoded?.userId ||
+      !mongoose.isValidObjectId(decoded.userId)
+    ) {
       return sendError(res, {
         statusCode: 401,
         message: "Invalid authentication token",
@@ -52,7 +71,8 @@ const auth = async (req, res, next) => {
   } catch (err) {
     if (
       err.name === "JsonWebTokenError" ||
-      err.name === "TokenExpiredError"
+      err.name === "TokenExpiredError" ||
+      err.name === "NotBeforeError"
     ) {
       return sendError(res, {
         statusCode: 401,

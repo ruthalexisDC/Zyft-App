@@ -1,4 +1,3 @@
-// utils/generateToken.js
 
 import jwt from "jsonwebtoken";
 
@@ -8,6 +7,7 @@ export const generateAccessToken = (userId) => {
     process.env.JWT_SECRET,
     {
       expiresIn: "15m",
+      algorithm: "HS256",
     }
   );
 };
@@ -18,6 +18,7 @@ export const generateRefreshToken = (userId) => {
     process.env.REFRESH_TOKEN_SECRET,
     {
       expiresIn: "30d",
+      algorithm: "HS256",
     }
   );
 };

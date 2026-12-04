@@ -301,10 +301,6 @@ const handleAvatarUpload = (req, res, next) => {
       return next(err);
     }
 
-    console.log("Request Content-Type:", req.headers["content-type"]);
-    console.log("Multer req.file:", req.file);
-    console.log("Multer req.body:", req.body);
-
     next();
   });
 };
