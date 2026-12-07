@@ -29,7 +29,7 @@ import {
 } from "../utils/cookies.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import auth from '../middleware/authMiddleware.js';
-
+import verifyOrigin from "../middleware/verifyOrigin.js";
 const router = express.Router();
 
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
@@ -844,6 +844,7 @@ router.post(
 
 router.post(
   "/refresh",
+  verifyOrigin,
   asyncHandler(async (req, res) => {
     const refreshToken = getRefreshTokenFromCookie(req);
 
@@ -932,7 +933,7 @@ router.post(
 
 // ========== LOGOUT ==========
 
-router.post("/logout", async (req, res) => {
+router.post("/logout", verifyOrigin, async (req, res) => {
   try {
     const refreshToken = getRefreshTokenFromCookie(req);
     let revoked = false;
