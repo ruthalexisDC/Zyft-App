@@ -250,6 +250,7 @@ router.get('/facebook/callback',
 // ========== EMAIL REGISTRATION ==========
 router.post(
   "/register/email",
+  verifyOrigin,
   registerLimiter,
   validate(registerSchema),
   asyncHandler(async (req, res) => {
@@ -344,6 +345,7 @@ router.post(
 
 router.post(
   "/login",
+  verifyOrigin,
   loginLimiter,
   validate(loginSchema),
   asyncHandler(async (req, res) => {
@@ -456,6 +458,7 @@ router.get(
 // ========== FORGOT PASSWORD ==========
 router.post(
   "/forgot-password",
+  verifyOrigin,
   forgotPasswordLimiter,
   validate(forgotPasswordSchema),
   asyncHandler(async (req, res) => {
@@ -620,6 +623,7 @@ router.post(
 // ========== RESET PASSWORD ==========
 router.post(
   "/reset-password",
+  verifyOrigin,
   resetPasswordLimiter,
   validate(resetPasswordSchema),
   asyncHandler(async (req, res) => {
@@ -797,6 +801,7 @@ router.post(
 // ========== CONFIRM EMAIL VERIFICATION ==========
 router.post(
   "/verify-email/confirm",
+  verifyOrigin,
   verifyConfirmLimiter,
   validate(verifyEmailSchema),
   asyncHandler(async (req, res) => {

@@ -58,8 +58,6 @@ const upload = multer({
     fileSize: 5 * 1024 * 1024, // 5MB
   },
   fileFilter: (req, file, cb) => {
-      console.log("Uploaded filename:", file.originalname);
-  console.log("Uploaded MIME type:", file.mimetype);
 
     const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (!allowedTypes.includes(file.mimetype)) {
