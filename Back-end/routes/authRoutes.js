@@ -189,6 +189,7 @@ const authSuccess = async (req, res) => {
 // or not it was expired, so it can never be replayed.
 router.post(
   "/exchange",
+  verifyOrigin,
   validate(exchangeSchema),
   (req, res) => {
     const { code } = req.body;
