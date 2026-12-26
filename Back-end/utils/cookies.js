@@ -24,7 +24,8 @@ export const setRefreshTokenCookie = (res, refreshToken) => {
 
 // Clear the cookie using matching options.
 export const clearRefreshTokenCookie = (res) => {
-  const { maxAge, ...clearOptions } = refreshCookieOptions;
+  const clearOptions = { ...refreshCookieOptions };
+  delete clearOptions.maxAge;
 
   res.clearCookie(REFRESH_COOKIE_NAME, clearOptions);
 };

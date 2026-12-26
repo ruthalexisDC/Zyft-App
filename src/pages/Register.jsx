@@ -342,7 +342,7 @@ const Register = () => {
         Already have an account?{" "}
         <Link
           to="/login"
-          className="text-[#a78bfa] hover:text-[#8b5cf6] font-medium transition-colors"
+          className="text-[#a78bfa] hover:text-[var(--purple)] font-medium transition-colors"
         >
           Sign In
         </Link>

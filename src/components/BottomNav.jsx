@@ -16,18 +16,22 @@ export default function BottomNav() {
   return (
     <nav className="fixed bottom-0 left-0 right-0 bg-[#13131f] border-t border-white/5 px-6 py-3 max-w-lg mx-auto z-50">
       <div className="flex justify-around items-center">
-        {navItems.map(({ to, icon: Icon, label }) => (
-          <Link
-            key={to}
-            to={to}
-            className={`flex flex-col items-center gap-1 ${
-              path === to ? "text-purple-400" : "text-gray-500"
-            }`}
-          >
-            <Icon size={20} />
-            <span className="text-[10px]">{label}</span>
-          </Link>
-        ))}
+        {navItems.map((item) => {
+          const IconComponent = item.icon;
+
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              className={`flex flex-col items-center gap-1 ${
+                path === item.to ? "text-purple-400" : "text-gray-500"
+              }`}
+            >
+              <IconComponent size={20} />
+              <span className="text-[10px]">{item.label}</span>
+            </Link>
+          );
+        })}
       </div>
     </nav>
   );

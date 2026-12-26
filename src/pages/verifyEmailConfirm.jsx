@@ -1,4 +1,3 @@
-// src/pages/VerifyEmailConfirm.jsx
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -8,30 +7,28 @@ const VerifyEmailConfirm = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user, updateUser } = useAuth();
-  const [status, setStatus] = useState("verifying"); // verifying | success | error
-  const [error, setError] = useState("");
-  const hasRun = useRef(false); // guard against React StrictMode double-invoke
+
+  const token = searchParams.get("token");
+
+  const [status, setStatus] = useState(() => (token ? "verifying" : "error"));
+  const [error, setError] = useState(
+    token ? "" : "This verification link is missing its token.",
+  );
+
+  const hasRun = useRef(false);
 
   useEffect(() => {
-    if (hasRun.current) return;
+    if (hasRun.current || !token) return;
+
     hasRun.current = true;
-
-    const token = searchParams.get("token");
-
-    if (!token) {
-      setStatus("error");
-      setError("This verification link is missing its token.");
-      return;
-    }
 
     const confirm = async () => {
       try {
         await api.post("/auth/verify-email/confirm", { token });
+
         setStatus("success");
 
-        // If this browser happens to be logged in as the user who just
-        // verified, reflect it immediately so the banner disappears
-        // without needing a refresh.
+        // Reflect verification immediately for the logged-in user.
         if (user) {
           updateUser({ isVerified: true });
         }
@@ -49,8 +46,7 @@ const VerifyEmailConfirm = () => {
     };
 
     confirm();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [token, navigate, user, updateUser]);
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] flex flex-col items-center justify-center px-6">
@@ -58,7 +54,7 @@ const VerifyEmailConfirm = () => {
         <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-[#1a1a24] border border-gray-700 flex items-center justify-center">
           {status === "verifying" && (
             <svg
-              className="w-8 h-8 text-[#8b5cf6] animate-spin"
+              className="w-8 h-8 text-[var(--purple)] animate-spin"
               fill="none"
               viewBox="0 0 24 24"
             >
@@ -77,6 +73,7 @@ const VerifyEmailConfirm = () => {
               />
             </svg>
           )}
+
           {status === "success" && (
             <svg
               className="w-8 h-8 text-green-400"
@@ -92,6 +89,7 @@ const VerifyEmailConfirm = () => {
               />
             </svg>
           )}
+
           {status === "error" && (
             <svg
               className="w-8 h-8 text-red-400"

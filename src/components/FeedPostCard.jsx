@@ -185,7 +185,7 @@ function ReportModal({ isOpen, onClose, onSubmit, postTitle, t }) {
 // Delete Comment Modal
 // ─────────────────────────────────────────────────────────────
 
-function DeleteCommentModal({ isOpen, onClose, onConfirm, deleting, t }) {
+function DeleteCommentModal({ isOpen, onClose, onConfirm, deleting }) {
   if (!isOpen) return null;
 
   return (
@@ -439,7 +439,7 @@ export default function FeedPostCard({
   const [isSaving, setIsSaving] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [reposting, setReposting] = useState(false);
-  const [repostCount, setRepostCount] = useState(post.repostCount ?? 0);
+  const repostCount = post.repostCount ?? 0;
   const [saved, setSaved] = useState(post.isSaved || false);
   const [savingFavorite, setSavingFavorite] = useState(false);
   const [hidden, setHidden] = useState(post.isHidden || false);
@@ -659,9 +659,9 @@ export default function FeedPostCard({
   // Repost count sync
   // ───────────────────────────────────────────────────────────
 
-  useEffect(() => {
-    setRepostCount(post.repostCount ?? 0);
-  }, [post.repostCount]);
+  // useEffect(() => {
+  //   setRepostCount(post.repostCount ?? 0);
+  // }, [post.repostCount]);
 
   // ───────────────────────────────────────────────────────────
   // Load comments

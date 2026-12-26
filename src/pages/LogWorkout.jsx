@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../api/axios";
 import {
@@ -12,16 +12,8 @@ import {
   Globe,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import BottomNav from "../components/BottomNav.jsx";
 import Toast from "../components/Toast.jsx";
 
-// NOTE: This is a large, freeform list of exercise names used both as
-// search suggestions AND as the actual value saved to the backend when
-// picked (or typed as a custom name). Translating display text here while
-// keeping a different value underneath would break what gets saved/shown
-// elsewhere (workout history, other users' feeds, etc). Left as English
-// data for now — worth a separate pass later if you want localized
-// exercise names stored distinctly from display labels.
 const EXERCISE_OPTIONS = [
   "Bench Press",
   "Incline Bench Press",
@@ -80,8 +72,6 @@ const EXERCISE_OPTIONS = [
   "Dumbell Shrug",
 ];
 
-// Internal data values for the category <select> — NOT translated directly.
-// Display option text comes from t(`logworkout:categoryLabels.${value}`).
 const CATEGORY_VALUES = [
   "Strength",
   "Cardio",
@@ -91,8 +81,6 @@ const CATEGORY_VALUES = [
   "Other",
 ];
 
-// Internal data values for the audience selector — NOT translated directly.
-// Display text comes from t(`logworkout:visibilityLabels.${value}`).
 const VISIBILITY_VALUES = ["private", "followers", "community"];
 
 const VISIBILITY_ICON = {
@@ -104,6 +92,7 @@ const VISIBILITY_ICON = {
 export default function LogWorkout() {
   const navigate = useNavigate();
   const { t } = useTranslation(["logworkout", "common"]);
+
   const [workoutData, setWorkoutData] = useState({
     title: "",
     category: "Strength",
@@ -111,25 +100,37 @@ export default function LogWorkout() {
     caloriesBurned: "",
     notes: "",
     imageUrl: "",
-    // ── CHANGED: Private by default — the core privacy-first design. ──
     visibility: "private",
   });
+
   const [exercises, setExercises] = useState([
     { name: "", sets: "", reps: "", weight: "" },
   ]);
+
   const [file, setFile] = useState(null);
-  // Stable blob URL for the image preview — created/revoked via useEffect
-  // so we never leak object URLs across renders.
-  const [previewUrl, setPreviewUrl] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(false);
-  // Tracks which exercise row's search dropdown is currently open
   const [openSearchIndex, setOpenSearchIndex] = useState(null);
-  // Toast state for the success popup after posting a workout
   const [toast, setToast] = useState(null);
 
+  // Create and clean up the image preview URL.
+  const previewUrl = useMemo(() => {
+    if (!file) return null;
+
+    return URL.createObjectURL(file);
+  }, [file]);
+
+  useEffect(() => {
+    if (!previewUrl) return;
+
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
   const handleChange = (e) => {
-    setWorkoutData({ ...workoutData, [e.target.name]: e.target.value });
+    setWorkoutData({
+      ...workoutData,
+      [e.target.name]: e.target.value,
+    });
   };
 
   const handleExerciseChange = (index, field, value) => {
@@ -138,7 +139,6 @@ export default function LogWorkout() {
     setExercises(updated);
   };
 
-  // Picks a suggestion from the search dropdown
   const handleExercisePick = (index, value) => {
     handleExerciseChange(index, "name", value);
     setOpenSearchIndex(null);
@@ -154,27 +154,16 @@ export default function LogWorkout() {
 
   const handleFileChange = (e) => {
     const selected = e.target.files[0];
+
     console.log("🔍 File selected:", selected);
     console.log("🔍 File name:", selected?.name);
     console.log("🔍 File type:", selected?.type);
     console.log("🔍 File size:", selected?.size);
+
     setFile(selected || null);
   };
 
-  // Create a stable blob URL for the preview image and revoke the old one
-  // whenever `file` changes. Without this, URL.createObjectURL() in the
-  // render path creates a new URL on every re-render and leaks memory.
-  useEffect(() => {
-    if (!file) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-
-  //uploads to Cloudinary and returns the secure URL or empty string on failure
+  // Upload image to Cloudinary.
   const uploadImage = async () => {
     if (!file) {
       console.log("🔍 No file selected");
@@ -182,20 +171,25 @@ export default function LogWorkout() {
     }
 
     setUploading(true);
+
     const formData = new FormData();
     formData.append("file", file);
     formData.append("upload_preset", "Zyft-App");
 
     try {
       console.log("🔍 Uploading to Cloudinary...");
+
       const res = await fetch(
         "https://api.cloudinary.com/v1_1/dchye2j8e/image/upload",
-        { method: "POST", body: formData },
+        {
+          method: "POST",
+          body: formData,
+        },
       );
 
       console.log("🔍 Response status:", res.status, res.statusText);
 
-      const text = await res.text(); // Get raw text first
+      const text = await res.text();
       console.log("🔍 Raw response:", text);
 
       const data = JSON.parse(text);
@@ -203,50 +197,56 @@ export default function LogWorkout() {
 
       if (!res.ok || data.error || !data.secure_url) {
         console.error("🔍 Upload failed:", data.error || "No secure_url");
+
         throw new Error(data.error?.message || "Image upload failed");
       }
 
       console.log("🔍 Success! URL:", data.secure_url);
-      setUploading(false);
+
       return data.secure_url;
     } catch (err) {
       console.error("🔍 Upload error:", err);
-      setUploading(false);
       return "";
+    } finally {
+      setUploading(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
     console.log("🔍 Form submitted");
     console.log("🔍 File before upload:", file);
+
     setLoading(true);
 
-    const imageUrl = await uploadImage();
-    console.log("🔍 Image URL result:", imageUrl);
-
-    const payload = {
-      ...workoutData,
-      exercises: exercises.filter((ex) => ex.name.trim()),
-      imageUrl,
-    };
-
-    console.log("🔍 Payload:", payload);
-    console.log("🔍 Payload imageUrl:", payload.imageUrl);
-
     try {
+      const imageUrl = await uploadImage();
+
+      console.log("🔍 Image URL result:", imageUrl);
+
+      const payload = {
+        ...workoutData,
+        exercises: exercises.filter((ex) => ex.name.trim()),
+        imageUrl,
+      };
+
+      console.log("🔍 Payload:", payload);
+      console.log("🔍 Payload imageUrl:", payload.imageUrl);
+
       const res = await api.post("/workouts", payload);
 
       console.log("🔍 Workout save status:", res.status);
 
-      // Show success toast, then navigate home after a short delay
       setToast({
         type: "success",
         message: t("logworkout:success.workoutLogged"),
       });
+
       setTimeout(() => navigate("/home"), 1800);
     } catch (err) {
       console.error("🔍 Workout save error:", err);
+
       alert(err.response?.data?.message || t("logworkout:errors.saveFailed"));
     } finally {
       setLoading(false);
@@ -258,28 +258,35 @@ export default function LogWorkout() {
       {/* Header */}
       <div className="pt-6 pb-4">
         <h1 className="text-xl font-bold">{t("logworkout:header")}</h1>
+
         <p className="text-xs text-gray-500 mt-1">{t("logworkout:subtitle")}</p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        {/* ── CHANGED: Audience / visibility selector — Private by default. ── */}
+        {/* Visibility */}
         <div className="bg-[#13131f] rounded-xl border border-white/5 p-4">
           <label className="block text-xs text-gray-400 mb-1">
             {t("logworkout:visibility.label")}
           </label>
+
           <p className="text-[10px] text-gray-600 mb-3">
             {t("logworkout:visibility.description")}
           </p>
+
           <div className="grid grid-cols-3 gap-2">
             {VISIBILITY_VALUES.map((val) => {
               const Icon = VISIBILITY_ICON[val];
               const isSelected = workoutData.visibility === val;
+
               return (
                 <button
                   key={val}
                   type="button"
                   onClick={() =>
-                    setWorkoutData((prev) => ({ ...prev, visibility: val }))
+                    setWorkoutData((prev) => ({
+                      ...prev,
+                      visibility: val,
+                    }))
                   }
                   className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-[11px] font-medium transition-all active:scale-[0.97] ${
                     isSelected
@@ -291,6 +298,7 @@ export default function LogWorkout() {
                     size={16}
                     className={isSelected ? "text-[#a78bfa]" : "text-gray-500"}
                   />
+
                   {t(`logworkout:visibilityLabels.${val}`)}
                 </button>
               );
@@ -303,6 +311,7 @@ export default function LogWorkout() {
           <label className="block text-xs text-gray-400 mb-1.5">
             {t("logworkout:form.titleLabel")}
           </label>
+
           <input
             type="text"
             name="title"
@@ -319,6 +328,7 @@ export default function LogWorkout() {
           <label className="block text-xs text-gray-400 mb-1.5">
             {t("logworkout:form.categoryLabel")}
           </label>
+
           <select
             name="category"
             value={workoutData.category}
@@ -333,12 +343,13 @@ export default function LogWorkout() {
           </select>
         </div>
 
-        {/* Duration & Calories */}
+        {/* Duration and Calories */}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs text-gray-400 mb-1.5">
               {t("logworkout:form.durationLabel")}
             </label>
+
             <input
               type="number"
               name="duration"
@@ -349,10 +360,12 @@ export default function LogWorkout() {
               required
             />
           </div>
+
           <div>
             <label className="block text-xs text-gray-400 mb-1.5">
               {t("logworkout:form.caloriesLabel")}
             </label>
+
             <input
               type="number"
               name="caloriesBurned"
@@ -370,6 +383,7 @@ export default function LogWorkout() {
             <label className="text-xs text-gray-400">
               {t("logworkout:exercises.label")}
             </label>
+
             <button
               type="button"
               onClick={addExercise}
@@ -379,11 +393,13 @@ export default function LogWorkout() {
               {t("logworkout:exercises.add")}
             </button>
           </div>
+
           <div className="space-y-2">
             {exercises.map((ex, i) => {
               const filteredOptions = EXERCISE_OPTIONS.filter((opt) =>
                 opt.toLowerCase().includes(ex.name.trim().toLowerCase()),
               );
+
               const isOpen = openSearchIndex === i;
 
               return (
@@ -395,6 +411,7 @@ export default function LogWorkout() {
                     <div className="relative flex-1">
                       <div className="flex items-center gap-2">
                         <Search size={14} className="text-gray-600 shrink-0" />
+
                         <input
                           type="text"
                           placeholder={t(
@@ -407,6 +424,7 @@ export default function LogWorkout() {
                           }
                           onChange={(e) => {
                             handleExerciseChange(i, "name", e.target.value);
+
                             setOpenSearchIndex(i);
                           }}
                           className="flex-1 bg-transparent text-sm text-white placeholder-gray-600 focus:outline-none"
@@ -419,7 +437,6 @@ export default function LogWorkout() {
                             <button
                               type="button"
                               key={opt}
-                              // onMouseDown fires before the input's onBlur, so the click registers
                               onMouseDown={() => handleExercisePick(i, opt)}
                               className="w-full text-left px-3 py-2 text-sm text-white hover:bg-purple-500/10 first:rounded-t-xl last:rounded-b-xl"
                             >
@@ -439,6 +456,7 @@ export default function LogWorkout() {
                           </div>
                         )}
                     </div>
+
                     {exercises.length > 1 && (
                       <button
                         type="button"
@@ -449,6 +467,7 @@ export default function LogWorkout() {
                       </button>
                     )}
                   </div>
+
                   <div className="grid grid-cols-3 gap-2">
                     <input
                       type="number"
@@ -459,6 +478,7 @@ export default function LogWorkout() {
                       }
                       className="bg-[#0a0a0a] rounded-lg p-2 text-xs text-white placeholder-gray-600 focus:outline-none text-center"
                     />
+
                     <input
                       type="number"
                       placeholder={t("logworkout:exercises.reps")}
@@ -468,6 +488,7 @@ export default function LogWorkout() {
                       }
                       className="bg-[#0a0a0a] rounded-lg p-2 text-xs text-white placeholder-gray-600 focus:outline-none text-center"
                     />
+
                     <input
                       type="number"
                       placeholder={t("logworkout:exercises.weightUnit")}
@@ -489,6 +510,7 @@ export default function LogWorkout() {
           <label className="block text-xs text-gray-400 mb-1.5">
             {t("logworkout:form.notesLabel")}
           </label>
+
           <textarea
             name="notes"
             value={workoutData.notes}
@@ -504,6 +526,7 @@ export default function LogWorkout() {
           <label className="block text-xs text-gray-400 mb-1.5">
             {t("logworkout:photo.label")}
           </label>
+
           <div className="relative">
             <input
               type="file"
@@ -512,6 +535,7 @@ export default function LogWorkout() {
               className="hidden"
               id="workout-photo"
             />
+
             <label
               htmlFor="workout-photo"
               className="flex items-center gap-3 p-3 rounded-xl bg-[#13131f] border border-white/5 cursor-pointer hover:border-purple-500/30 transition-colors"
@@ -519,10 +543,12 @@ export default function LogWorkout() {
               <div className="w-10 h-10 rounded-lg bg-purple-500/10 flex items-center justify-center">
                 <Camera size={18} className="text-purple-400" />
               </div>
+
               <div className="flex-1">
                 <p className="text-sm text-white">
                   {file ? file.name : t("logworkout:photo.choosePhoto")}
                 </p>
+
                 <p className="text-[10px] text-gray-500">
                   {file
                     ? t("logworkout:photo.tapToChange")
@@ -531,6 +557,7 @@ export default function LogWorkout() {
               </div>
             </label>
           </div>
+
           {previewUrl && (
             <img
               src={previewUrl}

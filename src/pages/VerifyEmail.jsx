@@ -6,7 +6,7 @@ import api from "../api/axios";
 
 const VerifyEmail = () => {
   const navigate = useNavigate();
-  const { user, setUser } = useAuth();
+  const { user } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
@@ -46,7 +46,7 @@ const VerifyEmail = () => {
       <div className="w-full max-w-sm text-center">
         <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-[#1a1a24] border border-gray-700 flex items-center justify-center">
           <svg
-            className="w-8 h-8 text-[#8b5cf6]"
+            className="w-8 h-8 text-[var(--purple)]"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"

@@ -29,7 +29,7 @@ const DIFFICULTY_COLORS = {
 function StatBadge({ icon: Icon, label, value }) {
   return (
     <div className="flex flex-col items-center gap-1 rounded-2xl bg-[#1a1a2e] border border-white/5 px-4 py-3 min-w-[80px]">
-      {Icon && <Icon size={18} className="text-[#8b5cf6]" />}
+      {Icon && <Icon size={18} className="text-[var(--purple)]" />}
       <span className="text-sm font-semibold text-white">{value}</span>
       <span className="text-[10px] text-zinc-500 uppercase tracking-wider">
         {label}
@@ -71,7 +71,7 @@ function ExerciseItem({ exercise, index, onToggle }) {
           className="shrink-0"
         >
           {exercise.completed ? (
-            <CheckCircle2 size={22} className="text-[#8b5cf6]" />
+            <CheckCircle2 size={22} className="text-[var(--purple)]" />
           ) : (
             <Circle size={22} className="text-zinc-600" />
           )}
@@ -257,7 +257,7 @@ export default function WorkoutDetailPage() {
   if (loading) {
     return (
       <div className="min-h-screen bg-black text-white flex items-center justify-center">
-        <Loader2 size={28} className="animate-spin text-[#8b5cf6]" />
+        <Loader2 size={28} className="animate-spin text-[var(--purple)]" />
       </div>
     );
   }
@@ -268,7 +268,7 @@ export default function WorkoutDetailPage() {
         <p className="text-sm text-zinc-400">{error || "Workout not found"}</p>
         <button
           onClick={() => navigate(-1)}
-          className="text-sm text-[#8b5cf6] hover:text-[#a78bfa]"
+          className="text-sm text-[var(--purple)] hover:text-[#a78bfa]"
         >
           Go back
         </button>
@@ -396,7 +396,7 @@ export default function WorkoutDetailPage() {
               <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
                 Progress
               </h3>
-              <span className="text-xs text-[#8b5cf6] font-medium">
+              <span className="text-xs text-[var(--purple)] font-medium">
                 {completedCount}/{exercises.length} completed
               </span>
             </div>
@@ -444,7 +444,7 @@ export default function WorkoutDetailPage() {
             }`}
           >
             {workout.isSaved ? (
-              <BookmarkCheck size={20} className="text-[#8b5cf6]" />
+              <BookmarkCheck size={20} className="text-[var(--purple)]" />
             ) : (
               <Bookmark size={20} className="text-zinc-400" />
             )}
@@ -463,7 +463,7 @@ export default function WorkoutDetailPage() {
       {showShareToast && (
         <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[60] animate-in fade-in slide-in-from-top-2 duration-200">
           <div className="px-4 py-2.5 rounded-full bg-[#1a1a2e] border border-white/10 text-sm text-white shadow-xl flex items-center gap-2">
-            <Share2 size={14} className="text-[#8b5cf6]" />
+            <Share2 size={14} className="text-[var(--purple)]" />
             Link copied to clipboard
           </div>
         </div>

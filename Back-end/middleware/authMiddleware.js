@@ -1,14 +1,15 @@
 
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
+
 import User from "../models/User.js";
+import Session from "../models/Session.js";
 import { sendError } from "../utils/apiResponse.js";
 
 const auth = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
 
-    // Check Authorization header
     if (!authHeader?.startsWith("Bearer ")) {
       return sendError(res, {
         statusCode: 401,
@@ -16,13 +17,9 @@ const auth = async (req, res, next) => {
       });
     }
 
-    // Extract exactly one Bearer token
     const parts = authHeader.split(" ");
 
-    if (
-      parts.length !== 2 ||
-      !parts[1]?.trim()
-    ) {
+    if (parts.length !== 2 || !parts[1]?.trim()) {
       return sendError(res, {
         statusCode: 401,
         message: "Invalid authentication token",
@@ -31,7 +28,6 @@ const auth = async (req, res, next) => {
 
     const token = parts[1].trim();
 
-    // Verify access token using the expected algorithm
     const decoded = jwt.verify(
       token,
       process.env.JWT_SECRET,
@@ -40,10 +36,11 @@ const auth = async (req, res, next) => {
       }
     );
 
-    // Validate token payload
     if (
       !decoded?.userId ||
-      !mongoose.isValidObjectId(decoded.userId)
+      !decoded?.sessionId ||
+      !mongoose.isValidObjectId(decoded.userId) ||
+      !mongoose.isValidObjectId(decoded.sessionId)
     ) {
       return sendError(res, {
         statusCode: 401,
@@ -51,11 +48,24 @@ const auth = async (req, res, next) => {
       });
     }
 
-    // Find authenticated user
+    // Confirm that this specific device session is still active.
+    const activeSession = await Session.exists({
+      _id: decoded.sessionId,
+      userId: decoded.userId,
+      revokedAt: null,
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!activeSession) {
+      return sendError(res, {
+        statusCode: 401,
+        message: "Your session is no longer active. Please log in again.",
+      });
+    }
+
     const user = await User.findById(decoded.userId)
       .select("-password");
 
-    // Token is valid, but user no longer exists
     if (!user) {
       return sendError(res, {
         statusCode: 401,
@@ -63,8 +73,8 @@ const auth = async (req, res, next) => {
       });
     }
 
-    // Attach authenticated user
     req.user = user;
+    req.sessionId = decoded.sessionId;
 
     return next();
 

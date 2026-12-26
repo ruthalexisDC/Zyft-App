@@ -207,16 +207,26 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const token = localStorage.getItem("token");
 
     if (!token) {
-      setAuthReady(true);
-      return;
+      Promise.resolve().then(() => {
+        if (!cancelled) {
+          setAuthReady(true);
+        }
+      });
+
+      return () => {
+        cancelled = true;
+      };
     }
 
     const verifyAuth = async () => {
       try {
         const res = await getMe();
+        if (cancelled) return;
+
         const userData = res.data.data.user;
 
         if (userData.show_active_status === undefined) {
@@ -229,16 +239,19 @@ export function AuthProvider({ children }) {
               if (parsed.show_active_status !== undefined) {
                 userData.show_active_status = parsed.show_active_status;
               }
-            } catch (_) {}
+            } catch {
+              // Ignore malformed cached user data.
+            }
           }
         }
 
         const normalized = normalizeUser(userData);
 
         setUser(normalized);
-
         localStorage.setItem("user", JSON.stringify(normalized));
       } catch (error) {
+        if (cancelled) return;
+
         console.error("Auth verification failed:", error);
 
         localStorage.removeItem("token");
@@ -246,11 +259,17 @@ export function AuthProvider({ children }) {
 
         setUser(null);
       } finally {
-        setAuthReady(true);
+        if (!cancelled) {
+          setAuthReady(true);
+        }
       }
     };
 
     verifyAuth();
+
+    return () => {
+      cancelled = true;
+    };
   }, [resetKey]);
 
   const login = async (email, password) => {
@@ -266,7 +285,6 @@ export function AuthProvider({ children }) {
       const normalized = normalizeUser(userData);
 
       localStorage.setItem("token", token);
-
       localStorage.setItem("user", JSON.stringify(normalized));
 
       setUser(normalized);
@@ -337,6 +355,8 @@ export function AuthProvider({ children }) {
   );
 }
 
+// This hook is intentionally exported alongside its context provider.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);
 

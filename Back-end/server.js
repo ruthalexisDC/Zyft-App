@@ -5,10 +5,8 @@
 import './config/loadEnv.js';
 
 import crypto from 'crypto';
+import MongoStore from 'connect-mongo';
 
-
-console.log('EMAIL_USER loaded:', process.env.EMAIL_USER ? 'yes' : 'MISSING');
-console.log('EMAIL_PASS loaded:', process.env.EMAIL_PASS ? 'yes' : 'MISSING');
 
 import errorHandler, { notFoundHandler } from './middleware/ErrorHandler.js';
 import http from 'http';
@@ -38,23 +36,6 @@ import { resetPresenceOnBoot, registerPresenceHandlers } from './socket/presence
 
 let reportCleanupTask = null;
 let isShuttingDown = false;
-
-// Debug
-console.log('JWT_SECRET:',         process.env.JWT_SECRET         ? '✓' : '✗ MISSING');
-console.log('JWT_SECRET length:',  process.env.JWT_SECRET?.length || 0);
-console.log('GOOGLE_CLIENT_ID:',   process.env.GOOGLE_CLIENT_ID   ? '✓' : '✗ MISSING');
-console.log('GOOGLE_CLIENT_SECRET:',process.env.GOOGLE_CLIENT_SECRET ? '✓' : '✗ MISSING');
-console.log('SESSION_SECRET:',     process.env.SESSION_SECRET     ? '✓' : '✗ MISSING');
-console.log('MONGODB_URI:',        process.env.MONGODB_URI        ? '✓' : '✗ MISSING');
-
-console.log(
-  "REFRESH_TOKEN_SECRET:",
-  process.env.REFRESH_TOKEN_SECRET ? "✓ LOADED" : "✗ MISSING"
-);
-console.log(
-  "REFRESH_TOKEN_SECRET length:",
-  process.env.REFRESH_TOKEN_SECRET?.length || 0
-);
 
 // OAuth strategies (Google/Facebook) are constructed inside initPassport()
 // so they see fully-loaded env vars — construction order is explicit here
@@ -122,18 +103,20 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 app.use(session({
   secret: sessionSecret,
+
   resave: false,
   saveUninitialized: false,
+
+  store: MongoStore.create({
+  mongoUrl: process.env.MONGODB_URI,
+  collectionName: 'sessions',
+  ttl: 24 * 60 * 60,
+  autoRemove: 'native',
+}),
+
   cookie: {
-    // Was hardcoded `false` — meant the session cookie could be sent over
-    // plain HTTP even in production. Now tied to environment: HTTPS-only
-    // in production, relaxed for local HTTP dev.
     secure: isProduction,
     httpOnly: true,
-    // Frontend and backend live on different origins (see CLIENT_ORIGINS
-    // below), so the cookie needs SameSite=None to survive the OAuth
-    // redirect cross-site — which in turn requires `secure: true`, hence
-    // only enabling it in production where we're actually on HTTPS.
     sameSite: isProduction ? 'none' : 'lax',
     maxAge: 24 * 60 * 60 * 1000,
   },

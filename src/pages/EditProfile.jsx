@@ -1128,7 +1128,7 @@ export default function EditProfile() {
         setSaving(false);
       }
     },
-    [formData, navigate, updateUser, showToast, t],
+    [formData, navigate, updateUser, showToast, t, user],
   );
 
   const toggleDarkMode = useCallback(() => {
@@ -1249,7 +1249,7 @@ export default function EditProfile() {
         <button
           type="button"
           onClick={handlePhotoClick}
-          className="mt-4 text-xs font-medium text-[#8b5cf6] hover:text-[#a78bfa] transition-all"
+          className="mt-4 text-xs font-medium text-[var(--purple)] hover:text-[#a78bfa] transition-all"
         >
           {uploadingPhoto ? t("avatar.uploading") : t("avatar.changePhoto")}
         </button>

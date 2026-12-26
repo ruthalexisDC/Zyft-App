@@ -42,7 +42,7 @@ export default function HelpCenter() {
             key={i}
             className="bg-[#13131f] rounded-2xl p-4 border border-white/5"
           >
-            <h3 className="text-sm font-semibold mb-2 text-[#8b5cf6]">
+            <h3 className="text-sm font-semibold mb-2 text-[var(--purple)]">
               {faq.q}
             </h3>
             <p className="text-xs text-gray-400 leading-relaxed">{faq.a}</p>

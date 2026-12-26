@@ -230,15 +230,6 @@ export default function Profile() {
   // Bug 4 fix: clear any pending toast timer when the component unmounts.
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
-  // Bug 5 fix: sync isFollowing from profileData as soon as it loads,
-  // so the Follow button doesn't flicker to "Follow" while the separate
-  // /follow-status call is in-flight (profileData already has this field).
-  useEffect(() => {
-    if (profileData?.isFollowing !== undefined) {
-      setIsFollowing(profileData.isFollowing);
-    }
-  }, [profileData]);
-
   // ─── Fetch saved posts when Saved tab is opened ───
   useEffect(() => {
     if (activeTab !== "Saved" || !isOwnProfile) return;
@@ -315,6 +306,10 @@ export default function Profile() {
 
         setProfileData(userData);
 
+        if (userData?.isFollowing !== undefined) {
+          setIsFollowing(userData.isFollowing);
+        }
+
         const postsRes = await api.get(
           `/users/id/${targetUserId}/posts?page=1&limit=20`,
         );
@@ -367,7 +362,7 @@ export default function Profile() {
     (socketStatus?.online === true ||
       profileData?.isOnline === true ||
       (!!lastActiveAt &&
-        Date.now() - new Date(lastActiveAt).getTime() < ACTIVE_WINDOW_MS));
+        now - new Date(lastActiveAt).getTime() < ACTIVE_WINDOW_MS));
 
   // ─── Computed weekly stats from real posts ───
   const weeklyStats = useMemo(() => {

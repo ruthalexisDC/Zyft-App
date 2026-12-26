@@ -175,7 +175,7 @@ const EmailLoginForm = ({
         <div className="flex justify-end mt-1.5">
           <Link
             to="/forgot-password"
-            className="text-xs text-[#a78bfa] hover:text-[#8b5cf6] font-medium transition-colors"
+            className="text-xs text-[#a78bfa] hover:text-[var(--purple)] font-medium transition-colors"
           >
             Forgot Password?
           </Link>
@@ -342,7 +342,7 @@ export default function Login() {
         Don't have an account?{" "}
         <Link
           to="/register"
-          className="text-[#a78bfa] hover:text-[#8b5cf6] font-medium transition-colors"
+          className="text-[#a78bfa] hover:text-[var(--purple)] font-medium transition-colors"
         >
           Sign Up
         </Link>

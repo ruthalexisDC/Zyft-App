@@ -43,6 +43,15 @@ refreshToken: {
   select: false,
 },
 
+  //Session Limit 
+
+sessionMutationVersion: {
+  type: Number,
+  default: 0,
+  select: false,
+},
+
+
 
     // ── EMAIL VERIFICATION ──
   emailVerifyToken:   { type: String },

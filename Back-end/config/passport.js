@@ -6,10 +6,6 @@ import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import { Strategy as FacebookStrategy } from 'passport-facebook';
 import User from '../models/User.js';
 
-console.log('GOOGLE_CLIENT_ID loaded:', process.env.GOOGLE_CLIENT_ID ? '✓' : '✗ MISSING');
-console.log('GOOGLE_CLIENT_SECRET loaded:', process.env.GOOGLE_CLIENT_SECRET ? '✓' : '✗ MISSING');
-console.log('FACEBOOK_APP_ID loaded:', process.env.FACEBOOK_APP_ID ? '✓' : '✗ MISSING');
-console.log('FACEBOOK_APP_SECRET loaded:', process.env.FACEBOOK_APP_SECRET ? '✓' : '✗ MISSING');
 
 const generateHandle = async (name) => {
   let handle = (name || 'user').toLowerCase().replace(/\s+/g, '');
@@ -26,18 +22,14 @@ export function initPassport() {
  passport.use(
   'google',
   new GoogleStrategy(
-    {
-      clientID: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      callbackURL: "http://localhost:5000/api/v1/auth/google/callback",
-      prompt: "select_account",
-    },
+   {
+  clientID: process.env.GOOGLE_CLIENT_ID,
+  clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+  callbackURL: process.env.GOOGLE_CALLBACK_URL,
+  prompt: "select_account",
+  state: true,
+},
     async (accessToken, refreshToken, profile, done) => {
-      console.log("Google OAuth account:", {
-        googleId: profile.id,
-        email: profile.emails?.[0]?.value,
-      });
-
       try {
         const {
           id: googleId,
@@ -74,8 +66,8 @@ export function initPassport() {
         }
 
         return done(null, user);
-      } catch (err) {
-        return done(err, null);
+      } catch {
+        return done(null, null);
       }
     }
   )
@@ -85,8 +77,9 @@ export function initPassport() {
 passport.use('facebook', new FacebookStrategy({
   clientID: process.env.FACEBOOK_APP_ID,
   clientSecret: process.env.FACEBOOK_APP_SECRET,
-  callbackURL: "http://localhost:5000/api/v1/auth/facebook/callback",
+  callbackURL: process.env.FACEBOOK_CALLBACK_URL,
   profileFields: ['id', 'displayName', 'photos', 'email'],
+  state: true,
 }, async (accessToken, refreshToken, profile, done) => {
   try {
     const { id: facebookId, displayName: name, emails } = profile;
@@ -102,7 +95,7 @@ passport.use('facebook', new FacebookStrategy({
       const picData = await picRes.json();
       // picData.data.url contains the real image URL
       avatarUrl = picData.data?.url || picData.url;
-    } catch (e) {
+    } catch {
       // Fallback to the basic endpoint if the Graph API call fails
       avatarUrl = `https://graph.facebook.com/${facebookId}/picture?type=large`;
     }
@@ -133,8 +126,8 @@ passport.use('facebook', new FacebookStrategy({
       await user.save();
     }
     done(null, user);
-  } catch (err) {
-    done(err, null);
+  } catch {
+    done(null, null);
   }
 }));
 }
@@ -144,8 +137,8 @@ passport.deserializeUser(async (id, done) => {
   try {
     const user = await User.findById(id);
     done(null, user);
-  } catch (err) {
-    done(err, null);
+  } catch {
+    done(null, null);
   }
 });
 

@@ -135,7 +135,7 @@ const VerifyEmailBanner = () => {
           <button
             onClick={handleResend}
             disabled={sending}
-            className="text-[#a78bfa] hover:text-[#8b5cf6] font-medium disabled:opacity-50 transition-colors"
+            className="text-[#a78bfa] hover:text-[var(--purple)] font-medium disabled:opacity-50 transition-colors"
           >
             {sending ? "Sending..." : "Verify now"}
           </button>

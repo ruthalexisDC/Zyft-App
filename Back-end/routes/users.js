@@ -21,7 +21,6 @@ import {
   updateWorkoutSplitSchema,
 } from "../validators/userValidators.js";
 
-import { createNotificationService } from "../services/notificationService.js";
 import {
   toggleFollowService,
   followUserService,
@@ -35,10 +34,7 @@ import {
   deleteAccount,
 } from "../controllers/userController.js";
 import { setUserGoal } from "../controllers/goalController.js";
-import {
-  sendSuccess,
-  sendError,
-} from "../utils/apiResponse.js";
+import { sendSuccess } from "../utils/apiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import {
   BadRequestError,

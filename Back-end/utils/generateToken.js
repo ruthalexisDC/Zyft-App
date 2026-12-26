@@ -1,9 +1,12 @@
 
 import jwt from "jsonwebtoken";
 
-export const generateAccessToken = (userId) => {
+export const generateAccessToken = (userId, sessionId) => {
   return jwt.sign(
-    { userId: userId.toString() },
+    {
+      userId: userId.toString(),
+      sessionId: sessionId.toString(),
+    },
     process.env.JWT_SECRET,
     {
       expiresIn: "15m",
@@ -12,9 +15,12 @@ export const generateAccessToken = (userId) => {
   );
 };
 
-export const generateRefreshToken = (userId) => {
+export const generateRefreshToken = (userId, sessionId) => {
   return jwt.sign(
-    { userId: userId.toString() },
+    {
+      userId: userId.toString(),
+      sessionId: sessionId.toString(),
+    },
     process.env.REFRESH_TOKEN_SECRET,
     {
       expiresIn: "30d",

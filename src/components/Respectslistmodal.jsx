@@ -1,4 +1,3 @@
-// src/components/RespectsListModal.jsx
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { X, Loader2, Heart } from "lucide-react";
@@ -6,30 +5,47 @@ import api from "../api/axios";
 
 /**
  * Modal listing the users who gave "respect" (liked) a post.
- // Requires the backend route: GET /posts/:postId/respects
+ * Requires the backend route: GET /posts/:postId/respects
  */
 export default function RespectsListModal({ open, postId, onClose }) {
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [requestResult, setRequestResult] = useState({
+    key: null,
+    users: [],
+    error: null,
+  });
+
+  const requestKey = open && postId ? String(postId) : null;
+
+  const resultIsCurrent = requestResult.key === requestKey;
+  const loading = Boolean(requestKey) && !resultIsCurrent;
+  const users = resultIsCurrent ? requestResult.users : [];
+  const error = resultIsCurrent ? requestResult.error : null;
 
   useEffect(() => {
     if (!open || !postId) return;
 
     let cancelled = false;
-    setLoading(true);
-    setError(null);
+    const key = String(postId);
 
     api
       .get(`/posts/${postId}/respects`)
       .then((res) => {
-        if (!cancelled) setUsers(res.data.users || []);
+        if (cancelled) return;
+
+        setRequestResult({
+          key,
+          users: res.data.users || [],
+          error: null,
+        });
       })
       .catch(() => {
-        if (!cancelled) setError("Couldn't load this list. Try again.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (cancelled) return;
+
+        setRequestResult({
+          key,
+          users: [],
+          error: "Couldn't load this list. Try again.",
+        });
       });
 
     return () => {
@@ -54,6 +70,7 @@ export default function RespectsListModal({ open, postId, onClose }) {
             <Heart size={14} className="text-purple-400 fill-current" />
             Respects
           </h2>
+
           <button
             onClick={onClose}
             className="w-8 h-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all"

@@ -36,12 +36,13 @@ const WorkoutSplitModal = ({ isOpen, onClose, userId, onSave }) => {
         const res = await api.get(`/users/${userId}/split`);
         if (res.data.split) {
           setSplit(res.data.split);
-          const match = Object.entries(TEMPLATES).find(
-            ([_, t]) => JSON.stringify(t) === JSON.stringify(res.data.split),
+          const match = Object.values(TEMPLATES).find(
+            (template) =>
+              JSON.stringify(template) === JSON.stringify(res.data.split),
           );
           setSelectedTemplate(match ? match[0] : "Custom");
         }
-      } catch (err) {
+      } catch {
         console.log("No existing split found");
       }
     };

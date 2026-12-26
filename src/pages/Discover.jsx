@@ -380,7 +380,17 @@ export default function Discover() {
   }, [t, hydrateFollowState]);
 
   useEffect(() => {
-    fetchDiscoverData();
+    let cancelled = false;
+
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        fetchDiscoverData();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [fetchDiscoverData]);
 
   const runSearch = useCallback(
@@ -738,7 +748,7 @@ export default function Discover() {
               className={`w-4 h-4 ${activeFilterCount > 0 ? "text-white" : "text-gray-400"}`}
             />
             {activeFilterCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 w-4 h-4 bg-white text-[#8b5cf6] rounded-full text-[9px] flex items-center justify-center font-bold">
+              <span className="absolute -top-1.5 -right-1.5 w-4 h-4 bg-white text-[var(--purple)] rounded-full text-[9px] flex items-center justify-center font-bold">
                 {activeFilterCount}
               </span>
             )}

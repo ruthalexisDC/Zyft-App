@@ -1,88 +1,101 @@
-import express from 'express';
+
+import express from "express";
 import mongoose from "mongoose";
-import passport from 'passport';
-import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
-import jwt from 'jsonwebtoken';
-import rateLimit from 'express-rate-limit';
-import User from '../models/User.js';
-import { sendEmail } from '../utils/sendEmails.js';
+import passport from "passport";
+import bcrypt from "bcryptjs";
+import crypto from "crypto";
+import jwt from "jsonwebtoken";
+import rateLimit from "express-rate-limit";
+
+import User from "../models/User.js";
+import Session from "../models/Session.js";
+
+import { sendEmail } from "../utils/sendEmails.js";
 import { validate } from "../middleware/validate.js";
+
 import {
   registerSchema,
   loginSchema,
   exchangeSchema,
-   forgotPasswordSchema,
+  forgotPasswordSchema,
   resetPasswordSchema,
   verifyEmailSchema,
   sendVerifyEmailSchema,
 } from "../validators/authValidators.js";
-import {
-  generateAccessToken,
-  generateRefreshToken,
-} from "../utils/generateToken.js";
+
+import { generateAccessToken } from "../utils/generateToken.js";
 import { sendSuccess, sendError } from "../utils/apiResponse.js";
+
 import {
   setRefreshTokenCookie as sendRefreshTokenCookie,
   clearRefreshTokenCookie,
   getRefreshTokenFromCookie,
 } from "../utils/cookies.js";
+
+import {
+  createSession,
+  rotateSessionToken,
+  revokeSession,
+  hashRefreshToken,
+} from "../services/sessionService.js";
+
 import { asyncHandler } from "../utils/asyncHandler.js";
-import auth from '../middleware/authMiddleware.js';
+import auth from "../middleware/authMiddleware.js";
 import verifyOrigin from "../middleware/verifyOrigin.js";
+
 const router = express.Router();
 
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+const CLIENT_URL =
+  process.env.CLIENT_URL || "http://localhost:5173";
 
+// ======================================================
+// SESSION / COOKIE HELPERS
+// ======================================================
 
-const hashToken = (token) =>
-  crypto.createHash("sha256").update(token).digest("hex");
+const setRefreshTokenCookie = async (res, user, req) => {
+  const userAgent = req?.get("user-agent") || "Unknown device";
+  const deviceName = userAgent.slice(0, 100);
 
-
-// Generates a NEW refresh token, hashes+stores it on the user (replacing
-// any previous one — old refresh tokens die the moment a new pair is
-// issued), and sets it as an httpOnly cookie. Returns the access token
-// so the caller can put it in the JSON response body.
-const setRefreshTokenCookie = async (res, user) => {
-  const refreshToken = generateRefreshToken(user._id);
-
-  user.refreshToken = hashToken(refreshToken);
-
-  await user.save({ validateBeforeSave: false });
+  const { sessionId, refreshToken } = await createSession(
+    user._id,
+    deviceName
+  );
 
   sendRefreshTokenCookie(res, refreshToken);
+
+  return sessionId;
 };
 
-// clearCookie must be called with matching options (minus maxAge) or the
-// browser won't recognize it as the same cookie — path in particular is
-// easy to get wrong and silently fail to clear anything.
-// ── Reusable rate limit error handler ─────────────────────
+// ======================================================
+// RATE LIMITERS
+// ======================================================
+
 const rateLimitHandler = (message) => {
   return (req, res) => {
-    return sendError(res, { statusCode: 429, message });
+    return sendError(res, {
+      statusCode: 429,
+      message,
+    });
   };
 };
 
-// Login: a handful of attempts, keyed by IP. Deliberately strict — a real
-// user mistyping their password a few times will never hit this; a
-// credential-stuffing script will.
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler(
-    'Too many login attempts. Please try again in 15 minutes.'
+    "Too many login attempts. Please try again in 15 minutes."
   ),
 });
- // Verification: prevents brute-forcing the 6-digit code.
+
 const verifySendLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler(
-    'Too many verification attempts. Try again later.'
+    "Too many verification attempts. Try again later."
   ),
 });
 
@@ -92,65 +105,72 @@ const verifyConfirmLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler(
-    'Too many verification attempts. Try again later.'
+    "Too many verification attempts. Try again later."
   ),
 });
 
-// Registration: prevents automated mass account creation.
 const registerLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler(
-    'Too many accounts created from this IP. Please try again later.'
+    "Too many accounts created from this IP. Please try again later."
   ),
 });
 
-// Forgot-password: this endpoint always returns a generic 200 to avoid
-// leaking whether an email is registered, but without a rate limit it can
-// still be hammered to spam a victim's inbox with reset emails, or timed
-// to enumerate accounts. Kept tight.
 const forgotPasswordLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler(
-    'Too many password reset requests. Please try again in 15 minutes.'
+    "Too many password reset requests. Please try again in 15 minutes."
   ),
 });
 
-// Reset-password: token is already single-use and expiring, but still worth
-// throttling to slow down brute-forcing the token itself.
 const resetPasswordLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler(
-    'Too many attempts. Please try again in 15 minutes.'
+    "Too many attempts. Please try again in 15 minutes."
   ),
 });
-// Helper: Auth success — redirect to frontend with token
 
-const oauthExchangeCodes = new Map(); // code -> { token, expires }
-const OAUTH_CODE_TTL_MS = 60 * 1000; // 60 seconds is plenty for the redirect round-trip
+// ======================================================
+// OAUTH EXCHANGE CODES
+// ======================================================
+
+const oauthExchangeCodes = new Map();
+
+const OAUTH_CODE_TTL_MS = 60 * 1000;
 
 const createExchangeCode = (token) => {
-  const code = crypto.randomBytes(32).toString('hex');
-  oauthExchangeCodes.set(code, { token, expires: Date.now() + OAUTH_CODE_TTL_MS });
+  const code = crypto.randomBytes(32).toString("hex");
+
+  oauthExchangeCodes.set(code, {
+    token,
+    expires: Date.now() + OAUTH_CODE_TTL_MS,
+  });
+
   return code;
 };
 
-// Periodic sweep so abandoned codes (browser closed mid-redirect, etc.)
-// don't sit in memory forever.
 setInterval(() => {
   const now = Date.now();
+
   for (const [code, entry] of oauthExchangeCodes) {
-    if (entry.expires < now) oauthExchangeCodes.delete(code);
+    if (entry.expires < now) {
+      oauthExchangeCodes.delete(code);
+    }
   }
 }, 5 * 60 * 1000).unref();
+
+// ======================================================
+// OAUTH SUCCESS HANDLER
+// ======================================================
 
 const authSuccess = async (req, res) => {
   try {
@@ -162,16 +182,22 @@ const authSuccess = async (req, res) => {
       );
     }
 
-    // Create short-lived access token
-    const accessToken = generateAccessToken(user._id);
+    // Create an independent device session.
+    const sessionId = await setRefreshTokenCookie(
+      res,
+      user,
+      req
+    );
 
-    // Generate, hash/store, and send refresh token as HTTP-only cookie
-    await setRefreshTokenCookie(res, user);
+    // Create a session-aware access token.
+    const accessToken = generateAccessToken(
+      user._id,
+      sessionId
+    );
 
-    // Create one-time exchange code containing the access token
+    // Create a one-time exchange code.
     const code = createExchangeCode(accessToken);
 
-    // IMPORTANT: This path must match your React route exactly
     return res.redirect(
       `${CLIENT_URL}/oauth/callback?code=${code}`
     );
@@ -184,9 +210,10 @@ const authSuccess = async (req, res) => {
   }
 };
 
-// Exchange a one-time OAuth code for the real JWT. Called immediately by
-// the frontend after redirect — the code is deleted on first read whether
-// or not it was expired, so it can never be replayed.
+// ======================================================
+// OAUTH EXCHANGE
+// ======================================================
+
 router.post(
   "/exchange",
   verifyOrigin,
@@ -215,40 +242,53 @@ router.post(
   }
 );
 
-// ========== GOOGLE OAUTH ==========
-router.get('/google', passport.authenticate('google', { 
-  scope: ['profile', 'email'],
-  prompt: 'select_account',
-  session: true
-}));
+// ======================================================
+// GOOGLE OAUTH
+// ======================================================
 
-router.get('/google/callback', 
-  passport.authenticate('google', { 
-    failureRedirect: `${CLIENT_URL}/login?error=google_failed`,
-    session: true
-  }),
-  authSuccess
-);
-
-// ========== FACEBOOK OAUTH ==========
 router.get(
-  '/facebook',
-  passport.authenticate('facebook', {
-    scope: ['public_profile', 'email'],
-    authType: 'reauthenticate',
+  "/google",
+  passport.authenticate("google", {
+    scope: ["profile", "email"],
+    prompt: "select_account",
+    session: true,
   })
 );
 
-router.get('/facebook/callback', 
-  passport.authenticate('facebook', { 
-    failureRedirect: `${CLIENT_URL}/login?error=facebook_failed`,
-    session: true
+router.get(
+  "/google/callback",
+  passport.authenticate("google", {
+    failureRedirect: `${CLIENT_URL}/login?error=google_failed`,
+    session: true,
   }),
   authSuccess
 );
 
-// ========== EMAIL REGISTRATION ==========
-// ========== EMAIL REGISTRATION ==========
+// ======================================================
+// FACEBOOK OAUTH
+// ======================================================
+
+router.get(
+  "/facebook",
+  passport.authenticate("facebook", {
+    scope: ["public_profile", "email"],
+    authType: "reauthenticate",
+  })
+);
+
+router.get(
+  "/facebook/callback",
+  passport.authenticate("facebook", {
+    failureRedirect: `${CLIENT_URL}/login?error=facebook_failed`,
+    session: true,
+  }),
+  authSuccess
+);
+
+// ======================================================
+// EMAIL REGISTRATION
+// ======================================================
+
 router.post(
   "/register/email",
   verifyOrigin,
@@ -257,10 +297,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const { name, email, password } = req.body;
 
-    // Check existing email
-    const existingUser = await User.findOne({
-      email,
-    });
+    const existingUser = await User.findOne({ email });
 
     if (existingUser) {
       return sendError(res, {
@@ -269,7 +306,6 @@ router.post(
       });
     }
 
-    // Generate base handle
     const baseHandle = name
       .toLowerCase()
       .replace(/\s+/g, "")
@@ -282,7 +318,6 @@ router.post(
       });
     }
 
-    // Generate a unique handle
     let handle = baseHandle;
     let handleExists = await User.findOne({ handle });
 
@@ -290,7 +325,8 @@ router.post(
     const maxAttempts = 10;
 
     while (handleExists && attempts < maxAttempts) {
-      const randomNumber = Math.floor(Math.random() * 9000) + 1000;
+      const randomNumber =
+        Math.floor(Math.random() * 9000) + 1000;
 
       handle = `${baseHandle}${randomNumber}`;
 
@@ -302,11 +338,11 @@ router.post(
     if (handleExists) {
       return sendError(res, {
         statusCode: 500,
-        message: "Unable to generate a unique handle. Please try again.",
+        message:
+          "Unable to generate a unique handle. Please try again.",
       });
     }
 
-    // Create user
     const user = await User.create({
       name,
       email,
@@ -317,13 +353,17 @@ router.post(
       onboardingComplete: false,
     });
 
-    // Create access token
-    const accessToken = generateAccessToken(user._id);
+    const sessionId = await setRefreshTokenCookie(
+      res,
+      user,
+      req
+    );
 
-    // Set refresh token as HTTP-only cookie
-    await setRefreshTokenCookie(res, user);
+    const accessToken = generateAccessToken(
+      user._id,
+      sessionId
+    );
 
-    // Send response
     return sendSuccess(res, {
       statusCode: 201,
       message: "Account created successfully",
@@ -343,6 +383,9 @@ router.post(
   })
 );
 
+// ======================================================
+// EMAIL LOGIN
+// ======================================================
 
 router.post(
   "/login",
@@ -352,9 +395,9 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email, password } = req.body;
 
-    const user = await User.findOne({
-      email,
-    }).select("+password");
+    const user = await User.findOne({ email }).select(
+      "+password"
+    );
 
     if (!user) {
       return sendError(res, {
@@ -384,11 +427,16 @@ router.post(
       });
     }
 
-    // Generate short-lived access token
-    const accessToken = generateAccessToken(user._id);
+    const sessionId = await setRefreshTokenCookie(
+      res,
+      user,
+      req
+    );
 
-    // Generate refresh token and store it in HTTP-only cookie
-    await setRefreshTokenCookie(res, user);
+    const accessToken = generateAccessToken(
+      user._id,
+      sessionId
+    );
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -410,7 +458,10 @@ router.post(
   })
 );
 
-// ========== GET CURRENT USER ==========
+// ======================================================
+// GET CURRENT USER
+// ======================================================
+
 router.get(
   "/me",
   auth,
@@ -438,7 +489,8 @@ router.get(
           lastSeen: user.lastSeen,
           showActiveStatus: user.show_active_status,
 
-          notificationPreferences: user.notificationPreferences,
+          notificationPreferences:
+            user.notificationPreferences,
 
           streakCount: user.streakCount,
           lastWorkout: user.lastWorkout,
@@ -455,8 +507,10 @@ router.get(
   })
 );
 
+// ======================================================
+// FORGOT PASSWORD
+// ======================================================
 
-// ========== FORGOT PASSWORD ==========
 router.post(
   "/forgot-password",
   verifyOrigin,
@@ -465,25 +519,21 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email } = req.body;
 
-    // Find user
-    const user = await User.findOne({
-      email,
-    });
+    const user = await User.findOne({ email });
 
-    // Prevent email enumeration
+    // Prevent email enumeration.
     if (!user) {
       return sendSuccess(res, {
         statusCode: 200,
-        message: "If an account exists, a reset link has been sent",
+        message:
+          "If an account exists, a reset link has been sent",
       });
     }
 
-    // Generate secure reset token
     const resetToken = crypto
       .randomBytes(32)
       .toString("hex");
 
-    // Store only the hashed version in the database
     const hashedToken = crypto
       .createHash("sha256")
       .update(resetToken)
@@ -491,70 +541,32 @@ router.post(
 
     user.resetPasswordToken = hashedToken;
     user.resetPasswordExpires =
-      Date.now() + 30 * 60 * 1000;
+      new Date(Date.now() + 30 * 60 * 1000);
 
     await user.save({
       validateBeforeSave: false,
     });
 
-    // Create reset URL
     const resetUrl =
       `${CLIENT_URL}/reset-password?token=${resetToken}`;
 
-    // Email content
     const message = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #8b5cf6;">
-          Password Reset Request
-        </h2>
-
+        <h2 style="color: #8b5cf6;">Password Reset Request</h2>
         <p>Hello,</p>
-
-        <p>
-          You requested a password reset for your Zyft account.
-        </p>
-
-        <p>
-          Click the button below to reset your password.
-          This link expires in 30 minutes.
-        </p>
-
-        <a
-          href="${resetUrl}"
-          style="
-            display: inline-block;
-            background: linear-gradient(to right, #8b5cf6, #6366f1);
-            color: white;
-            padding: 14px 28px;
-            text-decoration: none;
-            border-radius: 12px;
-            margin: 20px 0;
-            font-weight: 600;
-          "
-        >
+        <p>You requested a password reset for your Zyft account.</p>
+        <p>Click the button below to reset your password. This link expires in 30 minutes.</p>
+        <a href="${resetUrl}" style="display: inline-block; background: linear-gradient(to right, #8b5cf6, #6366f1); color: white; padding: 14px 28px; text-decoration: none; border-radius: 12px; margin: 20px 0; font-weight: 600;">
           Reset Password
         </a>
-
         <p>Or copy this link:</p>
-
-        <p style="word-break: break-all; color: #666;">
-          ${resetUrl}
-        </p>
-
-        <p
-          style="
-            color: #999;
-            font-size: 12px;
-            margin-top: 30px;
-          "
-        >
-          If you didn't request this, ignore this email.
-          Your password is safe.
+        <p style="word-break: break-all; color: #666;">${resetUrl}</p>
+        <p style="color: #999; font-size: 12px; margin-top: 30px;">
+          If you didn't request this, ignore this email. Your password is safe.
         </p>
       </div>
     `;
 
-    // Send reset email
     try {
       await sendEmail({
         to: user.email,
@@ -567,7 +579,6 @@ router.post(
         emailError
       );
 
-      // Remove the reset token because the email failed
       user.resetPasswordToken = undefined;
       user.resetPasswordExpires = undefined;
 
@@ -582,16 +593,13 @@ router.post(
       });
     }
 
-    // Development-only reset information. Opt-IN to "development" rather than
-    // "anything that isn't production": if NODE_ENV is ever unset/misspelled on
-    // the host, this must NOT return a live reset token to the caller.
     if (process.env.NODE_ENV === "development") {
       console.log("\n");
       console.log(
         "╔════════════════════════════════════════════════════════════╗"
       );
       console.log(
-        "║          🔐 PASSWORD RESET LINK (DEV MODE)                 ║"
+        "║          PASSWORD RESET LINK (DEV MODE)                    ║"
       );
       console.log(
         "╠════════════════════════════════════════════════════════════╣"
@@ -613,15 +621,17 @@ router.post(
       });
     }
 
-    // Production success response
-    return sendSuccess(res, {
+      return sendSuccess(res, {
       statusCode: 200,
-      message: "Reset link sent to your email",
+      message: "If an account exists, a reset link has been sent",
     });
   })
 );
 
-// ========== RESET PASSWORD ==========
+// ======================================================
+// RESET PASSWORD
+// ======================================================
+
 router.post(
   "/reset-password",
   verifyOrigin,
@@ -635,29 +645,118 @@ router.post(
       .update(resetToken)
       .digest("hex");
 
-    const user = await User.findOne({
-      resetPasswordToken: hashedToken,
-      resetPasswordExpires: {
-        $gt: Date.now(),
-      },
-    });
+    const mongoSession = await mongoose.startSession();
 
-    if (!user) {
-      return sendError(res, {
-        statusCode: 400,
-        message: "Invalid or expired reset token",
+    let resetUser = null;
+    let resetTokenInvalid = false;
+
+    try {
+      await mongoSession.withTransaction(async () => {
+        resetTokenInvalid = false;
+
+        // Atomically claim the single-use reset token.
+        const claimedUser = await User.findOneAndUpdate(
+          {
+            resetPasswordToken: hashedToken,
+            resetPasswordExpires: {
+              $gt: new Date(),
+            },
+          },
+          {
+            $unset: {
+              resetPasswordToken: "",
+              resetPasswordExpires: "",
+            },
+          },
+          {
+            new: true,
+            session: mongoSession,
+          }
+        );
+
+        if (!claimedUser) {
+          resetTokenInvalid = true;
+          throw new Error("INVALID_RESET_TOKEN");
+        }
+
+        // Set the new password. Mongoose pre-save hook hashes it.
+        claimedUser.password = newPassword;
+
+        await claimedUser.save({
+          session: mongoSession,
+        });
+
+        // Serialize against concurrent session creation.
+        const updatedUser = await User.findByIdAndUpdate(
+          claimedUser._id,
+          {
+            $inc: {
+              sessionMutationVersion: 1,
+            },
+          },
+          {
+            new: true,
+            session: mongoSession,
+          }
+        );
+
+        if (!updatedUser) {
+          throw new Error(
+            "User not found while resetting password"
+          );
+        }
+
+        // Revoke every existing device session.
+        await Session.updateMany(
+          {
+            userId: claimedUser._id,
+            revokedAt: null,
+          },
+          {
+            $set: {
+              revokedAt: new Date(),
+            },
+          },
+          {
+            session: mongoSession,
+          }
+        );
+
+        resetUser = claimedUser;
       });
+    } catch (error) {
+      if (
+        resetTokenInvalid &&
+        error.message === "INVALID_RESET_TOKEN"
+      ) {
+        return sendError(res, {
+          statusCode: 400,
+          message: "Invalid or expired reset token",
+        });
+      }
+
+      throw error;
+    } finally {
+      await mongoSession.endSession();
     }
 
-    user.password = newPassword;
-    user.resetPasswordToken = undefined;
-    user.resetPasswordExpires = undefined;
+    if (!resetUser) {
+      throw new Error(
+        "Password reset transaction completed without a user"
+      );
+    }
 
-    await user.save();
+    // Create a new session after the transaction commits.
+    const sessionId = await setRefreshTokenCookie(
+      res,
+      resetUser,
+      req
+    );
 
-    const accessToken = generateAccessToken(user._id);
-
-    await setRefreshTokenCookie(res, user);
+    const accessToken = generateAccessToken(
+      resetUser._id,
+      sessionId
+    );
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -665,19 +764,20 @@ router.post(
       data: {
         token: accessToken,
         user: {
-          id: user._id,
-          name: user.name,
-          email: user.email,
-          avatar: user.avatar,
+          id: resetUser._id,
+          name: resetUser.name,
+          email: resetUser.email,
+          avatar: resetUser.avatar,
         },
       },
     });
   })
 );
 
-// ========== EMAIL VERIFICATION ==========
+// ======================================================
+// SEND EMAIL VERIFICATION
+// ======================================================
 
-// ========== SEND EMAIL VERIFICATION ==========
 router.post(
   "/verify-email",
   verifySendLimiter,
@@ -686,7 +786,6 @@ router.post(
   asyncHandler(async (req, res) => {
     const user = req.user;
 
-    // User is already verified
     if (user.isVerified) {
       return sendError(res, {
         statusCode: 400,
@@ -694,12 +793,10 @@ router.post(
       });
     }
 
-    // Generate secure verification token
     const verifyToken = crypto
       .randomBytes(32)
       .toString("hex");
 
-    // Store only the hashed token
     const hashedToken = crypto
       .createHash("sha256")
       .update(verifyToken)
@@ -707,64 +804,31 @@ router.post(
 
     user.emailVerifyToken = hashedToken;
     user.emailVerifyExpires =
-      Date.now() + 30 * 60 * 1000;
+      new Date(Date.now() + 30 * 60 * 1000);
 
     await user.save({
       validateBeforeSave: false,
     });
 
-    // Create verification URL
     const verifyUrl =
       `${CLIENT_URL}/verify-email/confirm?token=${verifyToken}`;
 
     const message = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #8b5cf6;">
-          Verify Your Email
-        </h2>
-
+        <h2 style="color: #8b5cf6;">Verify Your Email</h2>
         <p>Hello ${user.name},</p>
-
-        <p>
-          Click the button below to verify your Zyft account.
-          This link expires in 30 minutes.
-        </p>
-
-        <a
-          href="${verifyUrl}"
-          style="
-            display: inline-block;
-            background: linear-gradient(to right, #8b5cf6, #6366f1);
-            color: white;
-            padding: 14px 28px;
-            text-decoration: none;
-            border-radius: 12px;
-            margin: 20px 0;
-            font-weight: 600;
-          "
-        >
+        <p>Click the button below to verify your Zyft account. This link expires in 30 minutes.</p>
+        <a href="${verifyUrl}" style="display: inline-block; background: linear-gradient(to right, #8b5cf6, #6366f1); color: white; padding: 14px 28px; text-decoration: none; border-radius: 12px; margin: 20px 0; font-weight: 600;">
           Verify Email
         </a>
-
         <p>Or copy this link:</p>
-
-        <p style="word-break: break-all; color: #666;">
-          ${verifyUrl}
-        </p>
-
-        <p
-          style="
-            color: #999;
-            font-size: 12px;
-            margin-top: 30px;
-          "
-        >
+        <p style="word-break: break-all; color: #666;">${verifyUrl}</p>
+        <p style="color: #999; font-size: 12px; margin-top: 30px;">
           If you didn't request this, you can safely ignore this email.
         </p>
       </div>
     `;
 
-    // Send verification email
     try {
       await sendEmail({
         to: user.email,
@@ -777,7 +841,6 @@ router.post(
         emailError
       );
 
-      // Remove token if email sending fails
       user.emailVerifyToken = undefined;
       user.emailVerifyExpires = undefined;
 
@@ -799,7 +862,10 @@ router.post(
   })
 );
 
-// ========== CONFIRM EMAIL VERIFICATION ==========
+// ======================================================
+// CONFIRM EMAIL VERIFICATION
+// ======================================================
+
 router.post(
   "/verify-email/confirm",
   verifyOrigin,
@@ -808,18 +874,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const { token: verifyToken } = req.body;
 
-
-    // Hash the received token
     const hashedToken = crypto
       .createHash("sha256")
       .update(verifyToken)
       .digest("hex");
 
-    // Find user with a valid, non-expired verification token
     const user = await User.findOne({
       emailVerifyToken: hashedToken,
       emailVerifyExpires: {
-        $gt: Date.now(),
+        $gt: new Date(),
       },
     });
 
@@ -830,10 +893,7 @@ router.post(
       });
     }
 
-    // Verify the user
     user.isVerified = true;
-
-    // Remove verification token so it cannot be reused
     user.emailVerifyToken = undefined;
     user.emailVerifyExpires = undefined;
 
@@ -846,7 +906,9 @@ router.post(
   })
 );
 
-// ========== REFRESH ACCESS TOKEN ==========
+// ======================================================
+// REFRESH ACCESS TOKEN
+// ======================================================
 
 router.post(
   "/refresh",
@@ -863,7 +925,6 @@ router.post(
 
     let decoded;
 
-    // Verify refresh token
     try {
       decoded = jwt.verify(
         refreshToken,
@@ -872,7 +933,7 @@ router.post(
           algorithms: ["HS256"],
         }
       );
-    } catch (error) {
+    } catch {
       clearRefreshTokenCookie(res);
 
       return sendError(res, {
@@ -881,10 +942,11 @@ router.post(
       });
     }
 
-    // Validate user ID
     if (
       !decoded?.userId ||
-      !mongoose.isValidObjectId(decoded.userId)
+      !decoded?.sessionId ||
+      !mongoose.isValidObjectId(decoded.userId) ||
+      !mongoose.isValidObjectId(decoded.sessionId)
     ) {
       clearRefreshTokenCookie(res);
 
@@ -894,24 +956,13 @@ router.post(
       });
     }
 
-    // Find user and retrieve stored refresh-token hash
-    const user = await User.findById(decoded.userId).select(
-      "+refreshToken"
+    const newRefreshToken = await rotateSessionToken(
+      decoded.userId,
+      decoded.sessionId,
+      hashRefreshToken(refreshToken)
     );
 
-    if (!user || !user.refreshToken) {
-      clearRefreshTokenCookie(res);
-
-      return sendError(res, {
-        statusCode: 401,
-        message: "Invalid refresh token",
-      });
-    }
-
-    // Compare supplied token with stored hash
-    const hashedToken = hashToken(refreshToken);
-
-    if (hashedToken !== user.refreshToken) {
+    if (!newRefreshToken) {
       clearRefreshTokenCookie(res);
 
       return sendError(res, {
@@ -920,11 +971,12 @@ router.post(
       });
     }
 
-    // Generate new access token
-    const accessToken = generateAccessToken(user._id);
+    const accessToken = generateAccessToken(
+      decoded.userId,
+      decoded.sessionId
+    );
 
-    // Rotate refresh token
-    await setRefreshTokenCookie(res, user);
+    sendRefreshTokenCookie(res, newRefreshToken);
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -936,61 +988,28 @@ router.post(
   })
 );
 
+// ======================================================
+// LOGOUT — REVOKE CURRENT DEVICE SESSION ONLY
+// ======================================================
 
-// ========== LOGOUT ==========
+router.post(
+  "/logout",
+  verifyOrigin,
+  async (req, res) => {
+    try {
+      const refreshToken = getRefreshTokenFromCookie(req);
 
-router.post("/logout", verifyOrigin, async (req, res) => {
-  try {
-    const refreshToken = getRefreshTokenFromCookie(req);
-    let revoked = false;
+      let sessionRevoked = false;
 
-    // Prefer the refresh token because access tokens may have expired.
-    if (refreshToken && typeof refreshToken === "string") {
-      try {
-        const decoded = jwt.verify(
-          refreshToken,
-          process.env.REFRESH_TOKEN_SECRET,
-          {
-            algorithms: ["HS256"],
-          }
-        );
-
-        if (
-          decoded?.userId &&
-          mongoose.isValidObjectId(decoded.userId)
-        ) {
-          const result = await User.updateOne(
-            {
-              _id: decoded.userId,
-              refreshToken: hashToken(refreshToken),
-            },
-            {
-              $unset: { refreshToken: 1 },
-            }
-          );
-
-          revoked = result.modifiedCount > 0;
-        }
-      } catch {
-        // Invalid or expired refresh token.
-      }
-    }
-
-    // Fallback for clients with a valid access token but no usable cookie.
-    const authHeader = req.headers.authorization;
-
-   if (!refreshToken && authHeader?.startsWith("Bearer ")) {
-      const parts = authHeader.split(" ");
-      const accessToken = parts[1];
-
+      // Prefer the refresh token to identify the current session.
       if (
-        parts.length === 2 &&
-        accessToken?.trim()
+        refreshToken &&
+        typeof refreshToken === "string"
       ) {
         try {
           const decoded = jwt.verify(
-            accessToken.trim(),
-            process.env.JWT_SECRET,
+            refreshToken,
+            process.env.REFRESH_TOKEN_SECRET,
             {
               algorithms: ["HS256"],
             }
@@ -998,31 +1017,69 @@ router.post("/logout", verifyOrigin, async (req, res) => {
 
           if (
             decoded?.userId &&
-            mongoose.isValidObjectId(decoded.userId)
+            decoded?.sessionId &&
+            mongoose.isValidObjectId(decoded.userId) &&
+            mongoose.isValidObjectId(decoded.sessionId)
           ) {
-            await User.findByIdAndUpdate(
+            sessionRevoked = await revokeSession(
               decoded.userId,
-              {
-                $unset: { refreshToken: 1 },
-              }
+              decoded.sessionId
             );
           }
         } catch {
-          // Invalid or expired access token.
+          // Fall back to the access token.
         }
       }
+
+      // Use the access token if the refresh token could not
+      // identify an active session.
+      if (!sessionRevoked) {
+        const authHeader = req.headers.authorization;
+
+        if (authHeader?.startsWith("Bearer ")) {
+          const parts = authHeader.split(" ");
+
+          if (
+            parts.length === 2 &&
+            parts[1]?.trim()
+          ) {
+            try {
+              const decoded = jwt.verify(
+                parts[1].trim(),
+                process.env.JWT_SECRET,
+                {
+                  algorithms: ["HS256"],
+                }
+              );
+
+              if (
+                decoded?.userId &&
+                decoded?.sessionId &&
+                mongoose.isValidObjectId(decoded.userId) &&
+                mongoose.isValidObjectId(decoded.sessionId)
+              ) {
+                await revokeSession(
+                  decoded.userId,
+                  decoded.sessionId
+                );
+              }
+            } catch {
+              // Invalid or expired access token.
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error("Logout cleanup failed:", error);
     }
-  } catch (err) {
-    console.error("Logout cleanup failed:", err);
+
+    clearRefreshTokenCookie(res);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: "Logged out",
+    });
   }
-
-  // Always clear the refresh-token cookie.
-  clearRefreshTokenCookie(res);
-
-  return sendSuccess(res, {
-    statusCode: 200,
-    message: "Logged out",
-  });
-});
+);
 
 export default router;

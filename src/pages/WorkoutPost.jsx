@@ -1,5 +1,5 @@
 // src/pages/WorkoutPost.jsx
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -13,7 +13,8 @@ export default function WorkoutPost() {
   const { user } = useAuth();
 
   const [post, setPost] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loadedPostId, setLoadedPostId] = useState(null);
+  const loading = loadedPostId !== postId;
   const [notFound, setNotFound] = useState(false);
 
   // Passed by Activity.jsx when navigating here from a notification —
@@ -22,28 +23,40 @@ export default function WorkoutPost() {
   const focusCommentId = location.state?.focusComment ?? null;
   const autoOpenReply = location.state?.openReply ?? false;
 
-  const fetchPost = useCallback(async () => {
-    setLoading(true);
-    setNotFound(false);
-    try {
-      const { data } = await getPost(postId);
-      const fetched = data?.data ?? data?.post ?? data;
-      if (!fetched || !fetched._id) {
-        setNotFound(true);
-      } else {
-        setPost(fetched);
-      }
-    } catch (err) {
-      console.error("Failed to load workout post:", err);
-      setNotFound(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [postId]);
-
   useEffect(() => {
-    fetchPost();
-  }, [fetchPost]);
+    let cancelled = false;
+
+    const loadPost = async () => {
+      try {
+        const { data } = await getPost(postId);
+        const fetched = data?.data ?? data?.post ?? data;
+
+        if (cancelled) return;
+
+        if (!fetched || !fetched._id) {
+          setNotFound(true);
+        } else {
+          setPost(fetched);
+          setNotFound(false);
+        }
+      } catch (err) {
+        if (cancelled) return;
+
+        console.error("Failed to load workout post:", err);
+        setNotFound(true);
+      } finally {
+        if (!cancelled) {
+          setLoadedPostId(postId);
+        }
+      }
+    };
+
+    loadPost();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [postId]);
 
   // Mirrors Home.jsx's handleUpdatePost, but updates the single post in
   // local state instead of a list.
@@ -114,7 +127,7 @@ export default function WorkoutPost() {
 
       {loading ? (
         <div className="flex justify-center py-20">
-          <Loader2 size={28} className="animate-spin text-purple-400" />
+          <Loader2 size={28} className="animate-spin text-[var(--purple)]" />
         </div>
       ) : notFound || !post ? (
         <div className="flex flex-col items-center justify-center gap-3 py-28 text-center">

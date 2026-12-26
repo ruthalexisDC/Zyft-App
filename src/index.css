@@ -167,12 +167,8 @@ html {
 :root.light .border.border-white\/5 { border-color: var(--border) !important; }
  
 /* ── Achievement card ── */
-:root.light .bg-purple-500\/10     { background-color: rgba(124,58,237,0.08) !important; }
-:root.light .border-purple-500\/20 { border-color: rgba(124,58,237,0.16) !important; }
-:root.light .text-purple-300       { color: var(--purple) !important; }
-:root.light .text-purple-400       { color: var(--purple) !important; }
-:root.light .text-\[#a78bfa\]      { color: var(--purple) !important; }
-:root.light .text-\[#8b5cf6\]      { color: var(--purple) !important; }
+:root.light [class~="text-[#a78bfa]"] { color: var(--purple) !important; }
+:root.light [class~="text-[#8b5cf6]"] { color: var(--purple) !important; }
  
 /* ── Stat mini-cards tints (This Week / Total Calories / Split Compliance) ── */
 :root.light .bg-\[\#8b5cf6\]\/10   { background-color: rgba(124,58,237,0.08) !important; }
