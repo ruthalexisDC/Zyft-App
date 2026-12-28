@@ -213,7 +213,7 @@ const Activity = lazy(() => import("./pages/Activity"));
 const Profile = lazy(() => import("./pages/Profile"));
 const EditProfile = lazy(() => import("./pages/EditProfile"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
-const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const ResetPassword = lazy(() => import("./pages/resetPassword"));
 const AccountSetting = lazy(() => import("./pages/AccountSetting"));
 const HelpCenter = lazy(() => import("./pages/HelpCenter"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
