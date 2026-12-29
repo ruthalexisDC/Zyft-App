@@ -408,7 +408,9 @@ router.post(
 
     const authProvider = user.authProvider || "local";
 
-    if (authProvider !== "local") {
+    // OAuth accounts can also use email/password
+    // if a password has been configured.
+    if (!user.password) {
       return sendError(res, {
         statusCode: 400,
         message: `Please log in with ${authProvider}`,
