@@ -330,13 +330,36 @@ export const getUserPostsById = async (
 
 // Service: Update user profile
 
+
 export const updateUserProfile = async (userId, profileData) => {
-  const { name, bio, focus, level } = profileData;
+  const { name, handle, bio, focus, level } = profileData;
 
   const updates = {};
 
   if (name !== undefined) {
     updates.name = name.trim();
+  }
+
+  if (handle !== undefined) {
+    const normalizedHandle = handle
+      .trim()
+      .replace(/^@/, "")
+      .toLowerCase();
+
+    if (!normalizedHandle) {
+      throw new BadRequestError("Username is required");
+    }
+
+    const existingUser = await User.findOne({
+      handle: normalizedHandle,
+      _id: { $ne: userId },
+    }).select("_id");
+
+    if (existingUser) {
+      throw new BadRequestError("This username is already taken");
+    }
+
+    updates.handle = normalizedHandle;
   }
 
   if (bio !== undefined) {
@@ -351,31 +374,40 @@ export const updateUserProfile = async (userId, profileData) => {
     updates.level = level;
   }
 
-  const user = await User.findByIdAndUpdate(
-    userId,
-    updates,
-    {
-      returnDocument: "after",
-      runValidators: true,
+  try {
+    const user = await User.findByIdAndUpdate(
+      userId,
+      updates,
+      {
+        returnDocument: "after",
+        runValidators: true,
+      }
+    ).select("-password");
+
+    if (!user) {
+      throw new NotFoundError("User not found");
     }
-  ).select("-password");
 
-  if (!user) {
-  throw new NotFoundError("User not found");
-}
+    return {
+      _id: user._id,
+      name: user.name,
+      username: user.handle,
+      handle: user.handle,
+      avatar: user.avatar,
+      photo: user.avatar,
+      bio: user.bio,
+      focus: user.focus,
+      level: user.level,
+    };
+  } catch (error) {
+    if (error.code === 11000 && error.keyPattern?.handle) {
+      throw new BadRequestError("This username is already taken");
+    }
 
-  return {
-    _id: user._id,
-    name: user.name,
-    username: user.handle,
-    handle: user.handle,
-    avatar: user.avatar,
-    photo: user.avatar,
-    bio: user.bio,
-    focus: user.focus,
-    level: user.level,
-  };
+    throw error;
+  }
 };
+
 
 //Service: Upload profile avatar
 export const uploadUserAvatar = async (userId, fileBuffer) => {

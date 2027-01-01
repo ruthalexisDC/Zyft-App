@@ -302,6 +302,7 @@ export default function EditProfile() {
       try {
         const response = await updateProfile({
           name: formData.name,
+          handle: formData.handle.replace(/^@/, "").trim().toLowerCase(),
           bio: formData.bio,
           focus: formData.focus,
           level: formData.fitnessLevel,
