@@ -298,8 +298,9 @@ export default function EditProfile() {
     async (e) => {
       e.preventDefault();
       setSaving(true);
+
       try {
-        const { data } = await updateProfile({
+        const response = await updateProfile({
           name: formData.name,
           bio: formData.bio,
           focus: formData.focus,
@@ -310,25 +311,17 @@ export default function EditProfile() {
           phone: formData.phone,
         });
 
-        // Pass a plain object — updateUser merges it with prev internally.
-        // For avatar/photo, fall back to the current user values via user
-        // (from useAuth) since we don't have access to prev here.
+        const updatedUser = response.data.data.user;
+
         updateUser({
-          ...data.user,
-          name: data.user.name,
-          bio: data.user.bio,
-          focus: data.user.focus,
-          level: data.user.level,
-          instagram: data.user.instagram,
-          twitter: data.user.twitter,
-          tiktok: data.user.tiktok,
-          phone: data.user.phone,
-          avatar: data.user.avatar || user?.avatar,
-          photo: data.user.photo || user?.photo,
+          ...updatedUser,
+          avatar: updatedUser.avatar || user?.avatar,
+          photo: updatedUser.photo || user?.photo,
         });
 
         setSavedSuccess(true);
         showToast(t("toast.saveSuccess"));
+
         setTimeout(() => {
           setSavedSuccess(false);
           navigate("/profile");
