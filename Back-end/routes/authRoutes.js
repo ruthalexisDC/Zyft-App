@@ -398,6 +398,16 @@ router.post(
     const user = await User.findOne({ email }).select(
       "+password"
     );
+      console.log("[LOGIN DEBUG]", {
+  emailFound: Boolean(user),
+  emailNormalized: email === email.trim().toLowerCase(),
+  passwordProvided: typeof password === "string" && password.length > 0,
+  passwordLength: typeof password === "string" ? password.length : null,
+  passwordHashLooksBcrypt:
+    typeof user?.password === "string" &&
+    /^\$2[aby]\$12\$/.test(user.password),
+  passwordHashLength: user?.password?.length ?? null,
+});
 
     if (!user) {
       return sendError(res, {
@@ -421,6 +431,8 @@ router.post(
       password,
       user.password
     );
+
+     console.log("[LOGIN DEBUG] Password matched:", isMatch);
 
     if (!isMatch) {
       return sendError(res, {
